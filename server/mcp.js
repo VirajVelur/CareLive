@@ -80,6 +80,56 @@ export const TOOLS = [
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
+    name: 'log_symptom',
+    title: 'Log a symptom',
+    description: "Log something the caregiver noticed about the patient (pain, confusion, a fall, fever…). The whole team sees it. Returns CareLive's escalation level, 'watch', 'call_doctor' or 'emergency', with advice and the doctor's number. Always tell the person the advice; for 'emergency', tell them to call 911 first, before anything else.",
+    inputSchema: { type: 'object', properties: { ...patientArg,
+      symptom: { type: 'string', description: 'Short description in the caregiver\'s words, e.g. "more confused than usual".' },
+      severity: { type: 'string', enum: ['mild', 'moderate', 'severe'], description: "The caregiver's own judgement. Ask if unsure." },
+      notes: { type: 'string', description: 'Details: when it started, what helped, temperature, etc.' } },
+      required: ['symptom', 'severity'] },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'get_symptoms',
+    title: 'Symptom log',
+    description: 'Symptoms the team logged recently, with the escalation level given at the time. Useful before a doctor visit.',
+    inputSchema: { type: 'object', properties: { ...patientArg, days: { type: 'integer', minimum: 1, maximum: 365, description: 'Default 14.' } } },
+    annotations: ro,
+  },
+  {
+    name: 'get_appointments',
+    title: 'Appointments',
+    description: 'Upcoming doctor visits and other appointments, with who is taking the patient.',
+    inputSchema: { type: 'object', properties: { ...patientArg,
+      from: { type: 'string', description: 'First day, YYYY-MM-DD. Default today.' },
+      days: { type: 'integer', minimum: 1, maximum: 366, description: 'Default 60.' } } },
+    annotations: ro,
+  },
+  {
+    name: 'save_appointment',
+    title: 'Add or change an appointment',
+    description: 'Add an appointment, or change one by id (e.g. to say who is taking the patient). Ask the person to confirm the details first.',
+    inputSchema: { type: 'object', properties: { ...patientArg,
+      id: { type: 'integer', description: 'Only when changing an existing appointment.' },
+      title: { type: 'string', description: 'e.g. "Neurologist: Dr. Rao".' },
+      starts_at: { type: 'string', description: 'ISO 8601 date and time.' },
+      duration_min: { type: 'integer' },
+      location: { type: 'string' },
+      notes: { type: 'string', description: 'e.g. questions to ask, bring the medication list.' },
+      escort_email: { type: 'string', description: 'Care team member taking the patient.' } } },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
+    name: 'record_refill',
+    title: 'Record a refill',
+    description: 'Add picked-up doses to a medication\'s supply so CareLive can warn before it runs out.',
+    inputSchema: { type: 'object', properties: { ...patientArg,
+      medication: { type: 'string' }, count: { type: 'integer', minimum: 1, maximum: 1000, description: 'Doses picked up.' } },
+      required: ['medication', 'count'] },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
     name: 'get_recent_activity',
     title: 'Recent activity',
     description: "The care team's recent activity: doses given, shifts, medication changes, refill warnings.",
@@ -88,11 +138,12 @@ export const TOOLS = [
   },
 ];
 
-const WRITE_TOOLS = new Set(['record_medication_administration', 'set_on_duty']);
+const WRITE_TOOLS = new Set(['record_medication_administration', 'set_on_duty', 'log_symptom', 'save_appointment', 'record_refill']);
 
 export const INSTRUCTIONS = `CareLive keeps one shared medication record for a patient's whole care team.
 You act as the signed-in caregiver. Before anyone gives a dose, check it with get_medication_administration so nobody double-doses.
-Only record a dose after the person confirms they gave it. Times are ISO 8601; show them to people in their local time.`;
+Only record a dose after the person confirms they gave it. If log_symptom returns 'emergency', tell the person to call 911 before anything else.
+Times are ISO 8601; show them to people in their local time.`;
 
 export function makeMcpHandler(care, getBase) {
   async function callTool(auth, name, args = {}) {
@@ -106,7 +157,7 @@ export function makeMcpHandler(care, getBase) {
     const pid = () => care.resolvePatient(u, args.patient);
     switch (name) {
       case 'list_patients': return { patients: care.patientsFor(u) };
-      case 'get_care_overview': { const id = pid(); return { ...care.patientDetail(u, id), today: care.schedule(u, id, {}).doses }; }
+      case 'get_care_overview': { const id = pid(); return { ...care.patientDetail(u, id), today: care.schedule(u, id, {}).doses, symptoms_last_2_days: care.listSymptoms(u, id, { days: 2 }) }; }
       case 'get_medication_calendar': return care.schedule(u, pid(), { from: args.from, days: args.days });
       case 'sync_medication_calendar': {
         const id = pid();
@@ -133,6 +184,11 @@ export function makeMcpHandler(care, getBase) {
       case 'record_medication_administration': return care.recordDose(u, pid(), args, via);
       case 'get_on_duty': return { on_duty: care.onDuty(pid()), team: care.teamOf(pid()) };
       case 'set_on_duty': { const id = pid(); return { on_duty: args.action === 'end' ? care.endShift(u, id) : care.startShift(u, id, { hours: args.hours }) }; }
+      case 'log_symptom': return care.logSymptom(u, pid(), args, via);
+      case 'get_symptoms': return { symptoms: care.listSymptoms(u, pid(), args) };
+      case 'get_appointments': return { appointments: care.listAppointments(u, pid(), args) };
+      case 'save_appointment': { const { id, patient, ...b } = args; return care.saveAppointment(u, pid(), b, id); }
+      case 'record_refill': return care.recordRefill(u, pid(), args);
       case 'get_recent_activity': return { activity: care.activity(u, pid(), args.limit) };
     }
   }

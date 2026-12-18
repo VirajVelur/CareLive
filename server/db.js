@@ -117,7 +117,66 @@ export function openDb(file) {
       message TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    -- Doctor visits and other appointments, shown in the schedule and the calendar feed.
+    CREATE TABLE IF NOT EXISTS appointments (
+      id INTEGER PRIMARY KEY,
+      patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      starts_at TEXT NOT NULL,
+      duration_min INTEGER NOT NULL DEFAULT 60,
+      location TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      escort_id INTEGER REFERENCES users(id) ON DELETE SET NULL,   -- who is taking the patient
+      created_by INTEGER NOT NULL REFERENCES users(id),
+      created_at TEXT NOT NULL
+    );
+
+    -- Symptoms the team noticed, with the escalation advice CareLive gave at the time.
+    CREATE TABLE IF NOT EXISTS symptoms (
+      id INTEGER PRIMARY KEY,
+      patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id),
+      symptom TEXT NOT NULL,
+      severity TEXT NOT NULL,          -- mild | moderate | severe
+      notes TEXT NOT NULL DEFAULT '',
+      level TEXT NOT NULL,             -- watch | call_doctor | emergency
+      via TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    -- OAuth 2.1 clients (registered dynamically by agents such as Claude Duet), codes and refresh tokens.
+    CREATE TABLE IF NOT EXISTS oauth_clients (
+      client_id TEXT PRIMARY KEY,
+      client_name TEXT NOT NULL,
+      redirect_uris TEXT NOT NULL,     -- JSON array
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS oauth_codes (
+      code TEXT PRIMARY KEY,
+      client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      redirect_uri TEXT NOT NULL,
+      code_challenge TEXT NOT NULL,
+      scopes TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS oauth_refresh (
+      token TEXT PRIMARY KEY,
+      client_id TEXT NOT NULL REFERENCES oauth_clients(client_id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      scopes TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
+  // Columns added after the first version. ALTER fails harmlessly when the column already exists.
+  for (const sql of [
+    'ALTER TABLE tokens ADD COLUMN expires_at TEXT',
+    'ALTER TABLE tokens ADD COLUMN oauth_client_id TEXT',
+    "ALTER TABLE patients ADD COLUMN doctor_name TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE patients ADD COLUMN doctor_phone TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE patients ADD COLUMN care_notes TEXT NOT NULL DEFAULT ''",
+  ]) { try { db.exec(sql); } catch {} }
   return db;
 }
 

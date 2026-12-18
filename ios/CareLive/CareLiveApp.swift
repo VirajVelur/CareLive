@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 extension Color {
     static let emerald = Color(red: 0, green: 0.659, blue: 0.420)          // #00a86b
@@ -15,6 +16,8 @@ extension Color {
 @main
 struct CareLiveApp: App {
     @State private var api = CareAPI()
+
+    init() { UNUserNotificationCenter.current().delegate = NotificationDelegate.shared }
 
     var body: some Scene {
         WindowGroup {
@@ -42,6 +45,8 @@ struct RootView: View {
                             .tabItem { Label("Today", systemImage: "pills") }
                         MedicationsView(patientId: currentPatient(me))
                             .tabItem { Label("Medications", systemImage: "list.bullet.clipboard") }
+                        HealthView(patientId: currentPatient(me))
+                            .tabItem { Label("Health", systemImage: "heart.text.square") }
                         TeamView(patientId: currentPatient(me))
                             .tabItem { Label("Team", systemImage: "person.2") }
                         SettingsView()

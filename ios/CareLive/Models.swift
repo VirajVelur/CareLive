@@ -4,7 +4,7 @@ import Foundation
 
 struct User: Codable, Identifiable, Hashable { let id: Int; let name: String; let email: String }
 
-struct PatientSummary: Codable, Identifiable, Hashable { let id: Int; let name: String; let notes: String?; let role: String? }
+struct PatientSummary: Codable, Identifiable, Hashable { let id: Int; let name: String; let notes: String?; let role: String?; var doctorName: String? = nil; var doctorPhone: String? = nil; var careNotes: String? = nil }
 
 struct Agent: Codable, Identifiable { let id: String; let clientName: String; let scopes: String; let createdAt: String; let lastUsedAt: String? }
 
@@ -39,6 +39,35 @@ struct PatientDetail: Codable {
     let invites: [Invite]
     let onDuty: [Shift]
     let medications: [Medication]
+    let nextAppointment: Appointment?
+}
+
+struct Appointment: Codable, Identifiable, Hashable {
+    let id: Int
+    let title: String
+    let startsAt: String
+    let durationMin: Int
+    let location: String
+    let notes: String
+    let escort: User?
+}
+struct AppointmentList: Codable { let appointments: [Appointment] }
+
+struct Symptom: Codable, Identifiable, Hashable {
+    let id: Int
+    let symptom: String
+    let severity: String
+    let notes: String
+    let level: String          // watch | call_doctor | emergency
+    let via: String
+    let createdAt: String
+    let loggedBy: String
+}
+struct SymptomList: Codable { let symptoms: [Symptom] }
+struct Escalation: Codable, Identifiable { let id: Int; let level: String; let why: String; let advice: String; let disclaimer: String }
+
+enum Level {
+    static func title(_ l: String) -> String { ["watch": "Keep watching", "call_doctor": "Call the doctor", "emergency": "Call 911"][l] ?? l }
 }
 
 struct Dose: Codable, Identifiable, Hashable {

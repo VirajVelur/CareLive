@@ -61,6 +61,7 @@ export const Care = (db) => {
     if (!token) return null;
     const t = one('SELECT * FROM tokens WHERE token = ?', token);
     if (!t) return null;
+    if (t.expires_at && new Date(t.expires_at) < new Date()) return null;
     run('UPDATE tokens SET last_used_at = ? WHERE token = ?', now(), token);
     const user = one('SELECT * FROM users WHERE id = ?', t.user_id);
     return { user, kind: t.kind, client_name: t.client_name, scopes: t.scopes.split(' '), token };
@@ -109,11 +110,23 @@ export const Care = (db) => {
     return { status: d.status };
   }
 
-  const agentsFor = (user) => all("SELECT token, client_name, scopes, created_at, last_used_at FROM tokens WHERE user_id = ? AND kind = 'agent' ORDER BY created_at DESC", user.id)
-    .map(({ token, ...t }) => ({ ...t, id: token.slice(0, 8) }));
-  function revokeAgent(user, idPrefix) {
-    const r = run("DELETE FROM tokens WHERE user_id = ? AND kind = 'agent' AND substr(token,1,8) = ?", user.id, String(idPrefix));
-    if (!r.changes) throw new CareError(404, 'NOT_FOUND', 'No such connected agent.');
+  // Device-code agents (one token each) and OAuth agents (one row per client, however many tokens it has rotated through).
+  const agentsFor = (user) => [
+    ...all("SELECT token, client_name, scopes, created_at, last_used_at FROM tokens WHERE user_id = ? AND kind = 'agent' AND oauth_client_id IS NULL ORDER BY created_at DESC", user.id)
+      .map(({ token, ...t }) => ({ ...t, id: token.slice(0, 8), method: 'code' })),
+    ...all(`SELECT c.client_id, c.client_name, MAX(r.scopes) scopes, MIN(r.created_at) created_at,
+              (SELECT MAX(last_used_at) FROM tokens t WHERE t.oauth_client_id = c.client_id AND t.user_id = r.user_id) last_used_at
+            FROM oauth_refresh r JOIN oauth_clients c ON c.client_id = r.client_id WHERE r.user_id = ? GROUP BY c.client_id`, user.id)
+      .map(({ client_id, ...t }) => ({ ...t, id: client_id, method: 'oauth' })),
+  ];
+  function revokeAgent(user, id) {
+    id = String(id);
+    let n = 0;
+    if (id.startsWith('cl_')) {
+      n += run('DELETE FROM oauth_refresh WHERE user_id = ? AND client_id = ?', user.id, id).changes;
+      n += run('DELETE FROM tokens WHERE user_id = ? AND oauth_client_id = ?', user.id, id).changes;
+    } else n = run("DELETE FROM tokens WHERE user_id = ? AND kind = 'agent' AND oauth_client_id IS NULL AND substr(token,1,8) = ?", user.id, id).changes;
+    if (!n) throw new CareError(404, 'NOT_FOUND', 'No such connected agent.');
   }
 
   // ---------- patients and team ----------
@@ -175,11 +188,12 @@ export const Care = (db) => {
     const role = member(user, pid);
     const p = one('SELECT * FROM patients WHERE id = ?', pid);
     return {
-      patient: { id: p.id, name: p.name, notes: p.notes }, your_role: role,
+      patient: { id: p.id, name: p.name, notes: p.notes, doctor_name: p.doctor_name, doctor_phone: p.doctor_phone, care_notes: p.care_notes }, your_role: role,
       team: teamOf(pid),
       invites: all('SELECT email, role FROM invites WHERE patient_id = ?', pid),
       on_duty: onDuty(pid),
       medications: medsOf(pid),
+      next_appointment: appointmentsFor(pid, new Date(), addDays(new Date(), 60))[0] || null,
     };
   }
 
@@ -477,7 +491,7 @@ export const Care = (db) => {
     const esc = (s) => String(s).replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
     const stamp = (iso) => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
     const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//CareLive//Medications//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-      `X-WR-CALNAME:CareLive medications`, 'X-PUBLISHED-TTL:PT15M', 'REFRESH-INTERVAL;VALUE=DURATION:PT15M'];
+      `X-WR-CALNAME:CareLive`, 'X-PUBLISHED-TTL:PT15M', 'REFRESH-INTERVAL;VALUE=DURATION:PT15M'];
     for (const p of patientsFor(u)) {
       for (const d of dosesFor(p.id, from, to)) {
         const start = new Date(d.scheduled_for), end = new Date(start.getTime() + 15 * MIN);
@@ -489,13 +503,149 @@ export const Care = (db) => {
         if (d.status !== 'given') lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(`${d.medication} for ${p.name}`)}`, 'TRIGGER:-PT10M', 'END:VALARM');
         lines.push('END:VEVENT');
       }
+      for (const a of appointmentsFor(p.id, from, addDays(from, 90))) {
+        const start = new Date(a.starts_at), end = new Date(start.getTime() + a.duration_min * MIN);
+        lines.push('BEGIN:VEVENT', `UID:carelive-appt-${a.id}@carelive`, `DTSTAMP:${stamp(now())}`,
+          `DTSTART:${stamp(start.toISOString())}`, `DTEND:${stamp(end.toISOString())}`,
+          `SUMMARY:${esc(`${p.name}: ${a.title}`)}`, ...(a.location ? [`LOCATION:${esc(a.location)}`] : []),
+          `DESCRIPTION:${esc([a.notes, a.escort ? `${a.escort.name} is taking ${p.name}.` : 'Nobody has said they will take them yet.'].filter(Boolean).join('\n'))}`,
+          'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(a.title)}`, 'TRIGGER:-P1D', 'END:VALARM',
+          'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(a.title)}`, 'TRIGGER:-PT1H', 'END:VALARM', 'END:VEVENT');
+      }
     }
     lines.push('END:VCALENDAR');
     // Fold long lines at 75 octets as the iCalendar format requires.
     return lines.map(l => { const out = []; let b = Buffer.from(l); while (b.length > 75) { let n = 75; while ((b[n] & 0xc0) === 0x80) n--; out.push(b.subarray(0, n).toString()); b = Buffer.concat([Buffer.from(' '), b.subarray(n)]); } out.push(b.toString()); return out.join('\r\n'); }).join('\r\n') + '\r\n';
   }
 
+  // ---------- patient profile ----------
+  function updatePatient(user, pid, b) {
+    pid = Number(pid); member(user, pid);
+    const p = one('SELECT * FROM patients WHERE id = ?', pid);
+    const v = (k, max = 500) => b[k] === undefined ? p[k] : String(b[k]).trim().slice(0, max);
+    const name = v('name', 100);
+    if (!name) throw new CareError(400, 'BAD_INPUT', 'Name is required.');
+    run('UPDATE patients SET name=?, notes=?, doctor_name=?, doctor_phone=?, care_notes=? WHERE id=?',
+      name, v('notes'), v('doctor_name', 100), v('doctor_phone', 40), v('care_notes', 2000), pid);
+    log(pid, user.id, 'team', `${user.name} updated ${name}'s care details.`);
+    return patientDetail(user, pid);
+  }
+
+  // ---------- refills ----------
+  function recordRefill(user, pid, { medication, medication_id, count }) {
+    pid = Number(pid); member(user, pid);
+    const m = medication_id ? rawMed(pid, medication_id) : findMed(pid, medication);
+    if (!m) throw new CareError(404, 'NOT_FOUND', 'No such medication.');
+    const n = Math.floor(Number(count));
+    if (!(n > 0 && n <= 1000)) throw new CareError(400, 'BAD_INPUT', 'Give the number of doses picked up (1–1000).');
+    run('UPDATE medications SET supply = COALESCE(supply, 0) + ? WHERE id = ?', n, m.id);
+    const after = parseMed(rawMed(pid, m.id));
+    log(pid, user.id, 'refill-done', `${user.name} picked up ${n} doses of ${m.name}; ${after.supply} on hand (about ${after.days_left} days).`);
+    return after;
+  }
+
+  // ---------- appointments ----------
+  const apptView = (a) => ({ id: a.id, title: a.title, starts_at: a.starts_at, duration_min: a.duration_min, location: a.location, notes: a.notes,
+    escort: a.escort_id ? pub(one('SELECT * FROM users WHERE id = ?', a.escort_id)) : null });
+  const appointmentsFor = (pid, from, to) => all('SELECT * FROM appointments WHERE patient_id = ? AND starts_at >= ? AND starts_at < ? ORDER BY starts_at', pid, from.toISOString(), to.toISOString()).map(apptView);
+
+  function listAppointments(user, pid, { from, days = 30 } = {}) {
+    pid = Number(pid); member(user, pid);
+    const f = from ? startOfDay(parseDay(from)) : startOfDay(new Date());
+    return appointmentsFor(pid, f, addDays(f, Math.min(Math.max(Number(days) || 30, 1), 366)));
+  }
+
+  function saveAppointment(user, pid, b, id) {
+    pid = Number(pid); member(user, pid);
+    const old = id ? one('SELECT * FROM appointments WHERE id = ? AND patient_id = ?', Number(id), pid) : null;
+    if (id && !old) throw new CareError(404, 'NOT_FOUND', 'No such appointment.');
+    const title = String(b.title ?? old?.title ?? '').trim().slice(0, 120);
+    if (!title) throw new CareError(400, 'BAD_INPUT', 'Say what the appointment is.');
+    const start = b.starts_at !== undefined ? parseTime(b.starts_at, 'starts_at') : old ? new Date(old.starts_at) : null;
+    if (!start) throw new CareError(400, 'BAD_INPUT', 'Give a start time.');
+    const dur = Math.min(Math.max(Math.round(Number(b.duration_min ?? old?.duration_min ?? 60)) || 60, 5), 24 * 60);
+    let escort = b.escort_email !== undefined || b.escort_id !== undefined ? null : old?.escort_id ?? null;
+    if (b.escort_id || b.escort_email) {
+      const u = b.escort_id ? one('SELECT * FROM users WHERE id = ?', Number(b.escort_id)) : one('SELECT * FROM users WHERE email = ?', String(b.escort_email).toLowerCase());
+      if (!u || !one('SELECT 1 FROM team WHERE patient_id = ? AND user_id = ?', pid, u.id)) throw new CareError(400, 'NOT_ON_TEAM', 'The person taking them must be on the care team.');
+      escort = u.id;
+    }
+    const loc = String(b.location ?? old?.location ?? '').slice(0, 200), notes = String(b.notes ?? old?.notes ?? '').slice(0, 1000);
+    let aid = old?.id;
+    if (old) run('UPDATE appointments SET title=?, starts_at=?, duration_min=?, location=?, notes=?, escort_id=? WHERE id=?', title, start.toISOString(), dur, loc, notes, escort, old.id);
+    else aid = Number(run('INSERT INTO appointments (patient_id, title, starts_at, duration_min, location, notes, escort_id, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      pid, title, start.toISOString(), dur, loc, notes, escort, user.id, now()).lastInsertRowid);
+    const a = apptView(one('SELECT * FROM appointments WHERE id = ?', aid));
+    log(pid, user.id, 'appt', `${user.name} ${old ? 'updated' : 'added'} ${title} on ${start.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${a.escort ? ` (${a.escort.name} is taking them)` : ''}.`);
+    return a;
+  }
+
+  function deleteAppointment(user, pid, id) {
+    pid = Number(pid); member(user, pid);
+    const a = one('SELECT * FROM appointments WHERE id = ? AND patient_id = ?', Number(id), pid);
+    if (!a) throw new CareError(404, 'NOT_FOUND', 'No such appointment.');
+    run('DELETE FROM appointments WHERE id = ?', a.id);
+    log(pid, user.id, 'appt', `${user.name} cancelled ${a.title}.`);
+  }
+
+  // ---------- symptoms and escalation ----------
+  // General guidance only, written to err on the side of getting help. Not a diagnosis.
+  const EMERGENCY = [
+    [/chest (pain|pressure|tight)/i, 'chest pain or pressure'],
+    [/(trouble|difficulty|hard time|struggling) breathing|short(ness)? of breath|can'?t breathe|gasping/i, 'trouble breathing'],
+    [/faint|passed out|unresponsive|won'?t wake|can'?t (be )?wake|unconscious/i, 'fainting or not responding'],
+    [/seizure|convuls/i, 'a seizure'],
+    [/face (is )?droop|slurred|one side (of the body )?(is )?(weak|numb)|stroke|sudden(ly)? (can'?t|cannot) (speak|talk|see)/i, 'signs of a stroke'],
+    [/severe bleeding|won'?t stop bleeding|(cough|vomit)\w* (up )?blood|blood in (vomit|stool)/i, 'serious bleeding'],
+    [/chok/i, 'choking'],
+    [/swelling of (the )?(face|lips|tongue|throat)|throat (is )?closing|anaphyla/i, 'a severe allergic reaction'],
+    [/hit (his|her|their|the) head|head injury/i, 'a head injury'],
+    [/suicid|wants? to die|kill (him|her|them)self/i, 'talk of self-harm'],
+  ];
+  const CALL_DOCTOR = /fever|temperature|\bfell\b|fall|fallen|confus|disoriented|agitat|hallucinat|not eating|won'?t eat|not drinking|dehydrat|vomit|diarrh|rash|swelling|dizz|pain|missed (a |her |his |their )?(dose|med)|wrong (dose|med)|double dose|took (it|them) twice/i;
+
+  function escalation(pid, symptom, severity, notes) {
+    const text = `${symptom} ${notes}`;
+    const p = one('SELECT * FROM patients WHERE id = ?', pid);
+    const doctor = p.doctor_name ? `${p.doctor_name}${p.doctor_phone ? ` (${p.doctor_phone})` : ''}` : `${p.name}'s doctor`;
+    const red = EMERGENCY.find(([re]) => re.test(text));
+    const recent = one(`SELECT COUNT(*) n FROM symptoms WHERE patient_id = ? AND lower(symptom) = lower(?) AND created_at > ?`, pid, symptom.trim(), new Date(Date.now() - 72 * HOUR).toISOString()).n;
+    let level, why, advice;
+    if (red) {
+      level = 'emergency'; why = `This sounds like ${red[1]}.`;
+      advice = 'Call 911 now (or your local emergency number). Stay with them, and don\'t drive them yourself if they are very unwell. Then tell the rest of the care team.';
+    } else if (severity === 'severe' || severity === 'moderate' || CALL_DOCTOR.test(text) || recent >= 2) {
+      level = 'call_doctor';
+      why = severity === 'severe' ? 'It was marked severe.' : recent >= 2 ? `This is the ${recent + 1}${recent + 1 === 3 ? 'rd' : 'th'} time "${symptom}" was logged in 3 days.` : severity === 'moderate' ? 'It was marked moderate.' : 'Symptoms like this are worth a call.';
+      advice = `Call ${doctor} today${severity === 'severe' ? ', as soon as you can' : ''}. If it gets worse or a new serious sign appears, call 911.`;
+    } else {
+      level = 'watch'; why = 'It was marked mild and there are no warning signs in the description.';
+      advice = 'Keep an eye on it and log it again if it changes or comes back. Call the doctor if you are worried.';
+    }
+    return { level, why, advice, disclaimer: 'CareLive gives general guidance, not medical advice. When in doubt, call the doctor or 911.' };
+  }
+
+  function logSymptom(user, pid, { symptom, severity = 'mild', notes = '' }, via) {
+    pid = Number(pid); member(user, pid);
+    symptom = String(symptom ?? '').trim().slice(0, 200); notes = String(notes ?? '').slice(0, 1000);
+    if (!symptom) throw new CareError(400, 'BAD_INPUT', 'Describe what you noticed.');
+    if (!['mild', 'moderate', 'severe'].includes(severity)) throw new CareError(400, 'BAD_INPUT', "Severity must be 'mild', 'moderate' or 'severe'.");
+    const esc = escalation(pid, symptom, severity, notes);
+    const id = Number(run('INSERT INTO symptoms (patient_id, user_id, symptom, severity, notes, level, via, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      pid, user.id, symptom, severity, notes, esc.level, String(via).slice(0, 80), now()).lastInsertRowid);
+    const tag = { emergency: 'EMERGENCY: ', call_doctor: 'Call the doctor: ', watch: '' }[esc.level];
+    log(pid, user.id, esc.level === 'emergency' ? 'alert' : 'symptom', `${tag}${user.name} logged ${severity} ${symptom}${notes ? ` (“${notes.slice(0, 80)}”)` : ''}.`);
+    return { id, symptom, severity, notes, ...esc };
+  }
+
+  function listSymptoms(user, pid, { days = 14 } = {}) {
+    pid = Number(pid); member(user, pid);
+    return all(`SELECT s.id, s.symptom, s.severity, s.notes, s.level, s.via, s.created_at, u.name AS logged_by FROM symptoms s JOIN users u ON u.id = s.user_id
+                WHERE s.patient_id = ? AND s.created_at > ? ORDER BY s.id DESC LIMIT 200`, pid, addDays(new Date(), -Math.min(Number(days) || 14, 365)).toISOString());
+  }
+
   return {
+    updatePatient, recordRefill, listAppointments, saveAppointment, deleteAppointment, appointmentsFor, logSymptom, listSymptoms, escalation,
     pub, signup, login, issueToken, authenticate, deviceStart, deviceLookup, deviceDecide, devicePoll, agentsFor, revokeAgent,
     patientsFor, member, resolvePatient, createPatient, invite, patientDetail, teamOf,
     medsOf, addMedication, updateMedication, removeMedication, findMed,

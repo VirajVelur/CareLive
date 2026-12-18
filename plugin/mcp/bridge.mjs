@@ -45,6 +45,7 @@ async function remote(method, params, token) {
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18', ...(token ? { authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   });
+  if (r.status === 401) { const e = new Error('unauthorized'); e.unauthorized = true; throw e; }
   const data = await r.json();
   if (data.error) throw new Error(data.error.message);
   return data.result;
@@ -62,8 +63,8 @@ const unreachable = () => text(`Can't reach the CareLive server at ${SERVER}. Is
 async function signIn(args) {
   const cred = loadCred();
   if (cred && !args.restart) {
-    try { await remote('tools/call', { name: 'list_patients', arguments: {} }, cred.token).then(r => { if (r.isError) throw new Error(); }); return text({ status: 'already_signed_in', user: cred.user, scopes: cred.scopes }); }
-    catch { /* token revoked: sign in again */ }
+    try { await remote('tools/call', { name: 'list_patients', arguments: {} }, cred.token); return text({ status: 'already_signed_in', user: cred.user, scopes: cred.scopes }); }
+    catch (e) { if (!e.unauthorized) return unreachable(); rmSync(CRED, { force: true }); /* revoked: sign in again */ }
   }
   if (!pending || args.restart || Date.now() > pending.expires) {
     let d;
@@ -108,7 +109,11 @@ async function callTool(name, args = {}) {
   const c = loadCred();
   if (!c) return text({ error: 'NOT_SIGNED_IN', message: 'Not signed in to CareLive yet. Call carelive_sign_in first.' }, true);
   try { return await remote('tools/call', { name, arguments: args }, c.token); }
-  catch { return unreachable(); }
+  catch (e) {
+    if (!e.unauthorized) return unreachable();
+    rmSync(CRED, { force: true });
+    return text({ error: 'NOT_SIGNED_IN', message: 'This agent was disconnected from CareLive (or its sign-in ended). Call carelive_sign_in to connect again.' }, true);
+  }
 }
 
 async function handle(msg) {
@@ -123,7 +128,7 @@ async function handle(msg) {
     case 'ping': return reply({});
     case 'tools/list': {
       let tools = [];
-      try { tools = (await remote('tools/list', {})).tools; } catch { /* server down: sign-in tools still listed */ }
+      try { tools = (await (await fetch(`${SERVER}/api/mcp/tools`)).json()).tools; } catch { /* server down: sign-in tools still listed */ }
       return reply({ tools: [...LOCAL_TOOLS, ...tools] });
     }
     case 'tools/call': return reply(await callTool(params.name, params.arguments));

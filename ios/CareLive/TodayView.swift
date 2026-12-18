@@ -19,6 +19,10 @@ struct TodayView: View {
                     if let detail { dutyBanner(detail) }
                     VStack(alignment: .leading, spacing: 16) {
                         dayHeader
+                        if let a = detail?.nextAppointment, Calendar.current.isDateInToday(day) {
+                            ApptRow(appt: a).padding(12)
+                                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.secondary.opacity(0.3), lineWidth: 2))
+                        }
                         if let error { Text(error).foregroundStyle(Color.warn).font(.callout.weight(.semibold)) }
                         if doses.isEmpty {
                             Text(detail?.medications.isEmpty == true ? "No medications yet. Add one in the Medications tab." : "No doses scheduled this day.")
@@ -105,7 +109,19 @@ struct TodayView: View {
             async let a = api.activity(patientId)
             (detail, doses, activity) = try await (d, s.doses, a)
             error = nil
+            await syncReminders()
         } catch { self.error = error.localizedDescription }
+    }
+
+    /// Keep this phone's reminders in step with the shared record (next 2 days of doses, upcoming appointments).
+    private func syncReminders() async {
+        guard let name = detail?.patient.name else { return }
+        if !UserDefaults.standard.bool(forKey: "askedNotifications") {
+            UserDefaults.standard.set(true, forKey: "askedNotifications")
+            _ = await Reminders.requestPermission()
+        }
+        guard let upcoming = try? await api.schedule(patientId, day: Date(), days: 2), let appts = try? await api.appointments(patientId) else { return }
+        await Reminders.sync(patientName: name, doses: upcoming.doses, appointments: appts)
     }
 
     private func undo(_ d: Dose) async {

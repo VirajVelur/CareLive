@@ -31,6 +31,10 @@ export function seed(dbFile) {
     db.prepare(`INSERT INTO administrations (patient_id, medication_id, scheduled_for, given_at, given_by, recorded_by, via, notes, created_at)
                 VALUES (?,?,?,?,?,?,?,?,?)`).run(pid, metformin.id, at(t), at(t, 5), who.id, who.id, 'app', '', at(t, 6));
   }
+  care.updatePatient(asha, pid, { doctor_name: 'Dr. Rao (neurology)', doctor_phone: '555-0142', care_notes: 'Allergic to penicillin. Uses a walker at night.' });
+  const visit = new Date(); visit.setDate(visit.getDate() + 3); visit.setHours(10, 30, 0, 0);
+  care.saveAppointment(asha, pid, { title: 'Neurologist: Dr. Rao', starts_at: visit.toISOString(), duration_min: 45, location: 'Memory Care Clinic, 2nd floor', notes: 'Bring the symptom log and medication list.', escort_email: ben.email });
+  care.logSymptom(ben, pid, { symptom: 'More confused in the evening', severity: 'mild', notes: 'Asked about her sister twice after dinner.' }, 'app');
   care.startShift(asha, pid, { hours: 8 });
   db.close();
   return { pid };

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
 import { createApp } from '../server.js';
 import { seed, DEMO, DEMO_PASSWORD } from '../seed.js';
 
@@ -44,16 +45,17 @@ before(async () => {
 });
 after(async () => { await app.close(); app.db.close(); rmSync(dir, { recursive: true, force: true }); });
 
-test('MCP handshake and tool list work without signing in', async () => {
-  const init = await mcp(null, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+test('MCP without a token gets 401 pointing to OAuth; the tool list is public', async () => {
+  const r = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) });
+  assert.equal(r.status, 401);
+  assert.match(r.headers.get('www-authenticate'), /resource_metadata="http:\/\/localhost:\d+\/\.well-known\/oauth-protected-resource"/);
+  const names = (await api('/api/mcp/tools')).data.tools.map(t => t.name);
+  for (const n of ['get_medication_calendar', 'sync_medication_calendar', 'get_medication_administration', 'record_medication_administration', 'log_symptom', 'save_appointment'])
+    assert.ok(names.includes(n), n);
+  const { agent } = await connectAgent(DEMO.lead, 'Claude Code');
+  const init = await mcp(agent, 'initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   assert.equal(init.result.serverInfo.name, 'carelive');
   assert.equal(init.result.protocolVersion, '2025-06-18');
-  const names = (await mcp(null, 'tools/list', {})).result.tools.map(t => t.name);
-  for (const n of ['get_medication_calendar', 'sync_medication_calendar', 'get_medication_administration', 'record_medication_administration'])
-    assert.ok(names.includes(n), n);
-  const anon = await tool(null, 'list_patients');
-  assert.equal(anon.isError, true);
-  assert.equal(anon.data.error, 'NOT_SIGNED_IN');
 });
 
 test('the session 5 demo: two caregivers, one early dose, no double-dosing', async () => {
@@ -139,4 +141,88 @@ test('apps: sign up, add a patient and medication, give and undo a dose', async 
   assert.equal((await api(`/api/patients/${p.id}/doses`, { method: 'POST', token: t, body: { medication_id: m.id, scheduled_for: first.scheduled_for } })).status, 409);
   assert.equal((await api(`/api/doses/${g.data.recorded.administration_id}`, { method: 'DELETE', token: t })).status, 200);
   assert.equal((await api(`/api/patients/${p.id}/schedule`, { token: t })).data.doses[0].status === 'given', false);
+});
+
+test('OAuth 2.1 with PKCE: how Claude Duet would connect', async () => {
+  const prm = (await api('/.well-known/oauth-protected-resource')).data;
+  assert.equal(prm.resource, base + '/mcp');
+  const meta = (await api('/.well-known/oauth-authorization-server')).data;
+  assert.deepEqual(meta.code_challenge_methods_supported, ['S256']);
+  // 1. The agent registers itself.
+  const reg = await fetch(meta.registration_endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude Duet', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] }) });
+  assert.equal(reg.status, 201);
+  const { client_id } = await reg.json();
+  const bad = await fetch(meta.registration_endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: ['http://evil.example/cb'] }) });
+  assert.equal(bad.status, 400);
+  // 2. The person sees the consent screen in the web app and approves.
+  const verifier = randomBytes(32).toString('base64url');
+  const q = { response_type: 'code', client_id, redirect_uri: 'https://claude.ai/api/mcp/auth_callback', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', state: 'xyz', scope: 'read write' };
+  const page = await fetch(base + '/oauth/authorize?' + new URLSearchParams(q));
+  assert.equal(page.status, 200);
+  const wrong = await fetch(base + '/oauth/authorize?' + new URLSearchParams({ ...q, redirect_uri: 'https://evil.example/cb' }));
+  assert.equal(wrong.status, 400);
+  const session = (await api('/api/login', { method: 'POST', body: { email: DEMO.helper, password: DEMO_PASSWORD } })).data.token;
+  assert.equal((await api('/api/oauth/request?' + new URLSearchParams(q), { token: session })).data.client_name, 'Claude Duet');
+  const { redirect } = (await api('/api/oauth/decide', { method: 'POST', token: session, body: { request: q, approve: true, scopes: 'read write' } })).data;
+  const back = new URL(redirect);
+  assert.equal(back.searchParams.get('state'), 'xyz');
+  const code = back.searchParams.get('code');
+  // 3. The agent swaps the code for tokens (form-encoded, as OAuth clients send it).
+  const tok = (body) => fetch(meta.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(body) }).then(async r => ({ status: r.status, data: await r.json() }));
+  assert.equal((await tok({ grant_type: 'authorization_code', code, client_id, redirect_uri: q.redirect_uri, code_verifier: 'x'.repeat(43) })).status, 400, 'wrong verifier fails (and burns the code)');
+  const again = (await api('/api/oauth/decide', { method: 'POST', token: session, body: { request: q, approve: true } })).data;
+  const t1 = await tok({ grant_type: 'authorization_code', code: new URL(again.redirect).searchParams.get('code'), client_id, redirect_uri: q.redirect_uri, code_verifier: verifier });
+  assert.equal(t1.status, 200, JSON.stringify(t1.data));
+  assert.equal(t1.data.token_type, 'Bearer');
+  // 4. It calls MCP as Ben.
+  const who = await tool(t1.data.access_token, 'get_on_duty', {});
+  assert.equal(who.isError, false);
+  // 5. Refresh rotates; the old refresh token stops working.
+  const t2 = await tok({ grant_type: 'refresh_token', refresh_token: t1.data.refresh_token, client_id });
+  assert.equal(t2.status, 200);
+  assert.equal((await tok({ grant_type: 'refresh_token', refresh_token: t1.data.refresh_token, client_id })).status, 400);
+  // 6. It shows once under Connected agents, and disconnecting cuts it off.
+  const agents = (await api('/api/me', { token: session })).data.agents.filter(a => a.client_name === 'Claude Duet');
+  assert.equal(agents.length, 1);
+  await api('/api/agents/' + agents[0].id, { method: 'DELETE', token: session });
+  const cut = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + t2.data.access_token }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  assert.equal(cut.status, 401);
+  // An agent can't approve agents.
+  assert.equal((await api('/api/oauth/decide', { method: 'POST', token: t2.data.access_token, body: { request: q, approve: true } })).status, 401);
+});
+
+test('symptom log escalates: watch, call the doctor, emergency', async () => {
+  const { agent } = await connectAgent(DEMO.helper, 'Claude Code');
+  const mild = (await tool(agent, 'log_symptom', { symptom: 'tired', severity: 'mild' })).data;
+  assert.equal(mild.level, 'watch');
+  const fall = (await tool(agent, 'log_symptom', { symptom: 'She fell in the hallway', severity: 'mild', notes: 'Got up on her own' })).data;
+  assert.equal(fall.level, 'call_doctor');
+  assert.match(fall.advice, /Dr\. Rao \(neurology\) \(555-0142\)/);
+  const third = await tool(agent, 'log_symptom', { symptom: 'tired', severity: 'mild' });
+  assert.equal(third.data.level, 'watch');
+  assert.equal((await tool(agent, 'log_symptom', { symptom: 'TIRED', severity: 'mild' })).data.level, 'call_doctor', 'third time in 3 days');
+  const em = (await tool(agent, 'log_symptom', { symptom: 'Her face is drooping and speech is slurred', severity: 'moderate' })).data;
+  assert.equal(em.level, 'emergency');
+  assert.match(em.advice, /^Call 911 now/);
+  const feed = (await tool(agent, 'get_recent_activity', {})).data.activity;
+  assert.match(feed[0].message, /^EMERGENCY: Ben logged moderate/);
+  assert.ok((await tool(agent, 'get_symptoms', {})).data.symptoms.length >= 5);
+});
+
+test('appointments and refills', async () => {
+  const { agent } = await connectAgent(DEMO.lead, 'Claude Code');
+  const list = (await tool(agent, 'get_appointments', {})).data.appointments;
+  assert.equal(list[0].title, 'Neurologist: Dr. Rao');
+  assert.equal(list[0].escort.name, 'Ben');
+  const when = new Date(Date.now() + 5 * 86400e3).toISOString();
+  const saved = (await tool(agent, 'save_appointment', { title: 'Blood test', starts_at: when, location: 'Lab' })).data;
+  assert.equal(saved.escort, null);
+  const changed = (await tool(agent, 'save_appointment', { id: saved.id, escort_email: DEMO.lead })).data;
+  assert.equal(changed.escort.name, 'Asha');
+  assert.equal(changed.title, 'Blood test');
+  const ics = (await api(new URL((await tool(agent, 'sync_medication_calendar', {})).data.subscribe_url).pathname)).data;
+  assert.match(ics, /SUMMARY:Margaret: Blood test/);
+  const before = (await tool(agent, 'get_care_overview', {})).data.medications.find(m => m.name === 'Lisinopril').supply;
+  const after = (await tool(agent, 'record_refill', { medication: 'lisinopril', count: 30 })).data;
+  assert.equal(after.supply, before + 30);
 });

@@ -9,6 +9,8 @@ struct MedicationsView: View {
     @State private var editing: Medication?
     @State private var adding = false
     @State private var error: String?
+    @State private var refilling: Medication?
+    @State private var refillCount = "30"
 
     var body: some View {
         NavigationStack {
@@ -31,6 +33,8 @@ struct MedicationsView: View {
                         }
                     }
                     .foregroundStyle(.primary)
+                    .swipeActions { if m.supply != nil { Button("Refill") { refillCount = "30"; refilling = m }.tint(.emerald) } }
+                    .contextMenu { if m.supply != nil { Button("Picked up a refill", systemImage: "shippingbox") { refillCount = "30"; refilling = m } } }
                 }
                 if meds.isEmpty { Text("No medications yet.").foregroundStyle(.secondary) }
             }
@@ -40,6 +44,14 @@ struct MedicationsView: View {
             .refreshable { await load() }
             .sheet(item: $editing) { m in MedicationForm(patientId: patientId, existing: m) { Task { await load() } } }
             .sheet(isPresented: $adding) { MedicationForm(patientId: patientId, existing: nil) { Task { await load() } } }
+            .alert("Picked up \(refilling?.name ?? "")", isPresented: Binding(get: { refilling != nil }, set: { if !$0 { refilling = nil } })) {
+                TextField("Doses", text: $refillCount).keyboardType(.numberPad)
+                Button("Add to supply") {
+                    guard let m = refilling, let n = Int(refillCount) else { return }
+                    Task { do { _ = try await api.refill(patientId, medication: m.id, count: n); await load() } catch { self.error = error.localizedDescription } }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("How many doses did you pick up?") }
         }
     }
 
@@ -224,6 +236,7 @@ struct SettingsView: View {
     @State private var readOnly = false
     @State private var agentMessage: String?
     @State private var copied = false
+    @State private var remindersOn = Reminders.enabled
 
     var body: some View {
         NavigationStack {
@@ -256,8 +269,12 @@ struct SettingsView: View {
                         Button("Allow this agent") { Task { await approve() } }.disabled(code.count < 9)
                         if let agentMessage { Text(agentMessage).font(.footnote) }
                     } header: { Text("AI agents") } footer: {
-                        Text("Install the CareLive plugin in Claude Code (or connect Claude Duet) and ask it to sign in. It shows a code; enter it here.")
+                        Text("Claude Code: install the CareLive plugin, ask it to sign in, and enter the code it shows here. Claude Duet: add a custom connector with the address \(api.serverURL)/mcp.")
                     }
+
+                    Section {
+                        Toggle("Dose and appointment reminders", isOn: Binding(get: { remindersOn }, set: { on in remindersOn = on; Reminders.enabled = on; Task { if on { _ = await Reminders.requestPermission() } else { await Reminders.sync(patientName: "", doses: [], appointments: []) } } }))
+                    } header: { Text("This phone") } footer: { Text("Reminders follow the shared record: if someone else gives a dose, your reminder for it goes away next time CareLive refreshes.") }
 
                     Section("Account") {
                         LabeledContent("Signed in as", value: me.user.name)

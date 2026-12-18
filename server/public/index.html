@@ -116,6 +116,31 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .code{font-size:30px;font-weight:800;letter-spacing:.08em;background:var(--pk);color:var(--pki);padding:6px 14px;border-radius:10px;display:inline-block}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;z-index:20;max-width:calc(100vw - 32px)}
 
+/* aside tabs */
+.atabs{display:flex;gap:4px;overflow-x:auto;margin:-4px 0 4px;scrollbar-width:none}.atabs::-webkit-scrollbar{display:none}
+.atabs button{flex:none;border-radius:99px;padding:0 14px;border-color:transparent;background:transparent}
+.atabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.pane{display:grid;gap:28px;align-content:start}
+.alert{display:grid;gap:6px;padding:14px max(4vw,16px);background:var(--warn);color:#fff}
+.alert b{font-size:18px}
+.alert button{justify-self:start;border-color:#fff;color:#fff;background:transparent}
+.lvl{font-size:13px;font-weight:600;padding:2px 9px;border-radius:99px;white-space:nowrap}
+.lvl-watch{background:var(--emt);color:var(--emk)}
+.lvl-call_doctor{background:var(--pk);color:var(--pki)}
+.lvl-emergency{background:var(--warn);color:#fff}
+.advice{border-radius:14px;padding:16px;display:grid;gap:6px}
+.advice.lvl-emergency{font-size:18px}
+.advice b{font-size:19px}
+.appt,.list li.appt{display:grid;grid-template-columns:62px minmax(0,1fr);gap:12px;align-items:start}
+.cal{border:2.5px solid var(--line);border-radius:10px;text-align:center;overflow:hidden;font-weight:800}
+.cal span{display:block;background:var(--em);color:#04140d;font-size:13px;padding:2px 0}
+.cal b{display:block;font-size:24px;padding:2px 0 4px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg label{flex:1 1 90px;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;border:2px solid var(--hair);border-radius:10px;cursor:pointer;font-size:15px}
+.seg input{width:auto;min-height:0}
+.seg label:has(input:checked){border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:15px}
+.kv dt{color:var(--mute)}.kv dd{margin:0}
 @media (max-width:860px){main{grid-template-columns:minmax(0,1fr)}main>aside{border-left:0;border-top:3px solid var(--line)}.auth{grid-template-columns:minmax(0,1fr)}.auth .brand{min-height:auto}}
 @media (max-width:480px){.timeline::before{left:52px}.dose{grid-template-columns:44px 20px minmax(0,1fr);gap:0 6px}.dose time{font-size:15px}}
 </style>
@@ -160,9 +185,10 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
         <label>Code shown by your agent<input id="cCode" autocomplete="off" placeholder="ABCD-EFGH" style="text-transform:uppercase"></label>
       </div>
       <div id="cAsk" class="hidden" style="display:grid;gap:14px">
-        <p><b id="cClient"></b> wants to use CareLive as <b id="cUser"></b>. It will see the people you care for, their medications, the schedule, and who gave each dose.</p>
-        <p class="small">Check this code matches the one your agent showed you: <span class="code" id="cShow"></span></p>
-        <label class="scope"><input type="radio" name="scope" id="scopeRW" value="read write" checked><span><b>See and record doses</b><br><span class="small">It can mark a dose as given and start or end your shift. It still asks you first.</span></span></label>
+        <p><b id="cClient"></b> wants to use CareLive as <b id="cUser"></b>. It will see the people you care for, their medications and who gave each dose, appointments, and the symptom log.</p>
+        <p class="small" id="cCodeLine">Check this code matches the one your agent showed you: <span class="code" id="cShow"></span></p>
+        <p class="small hidden" id="cRedirLine">After you choose, you'll go back to <b id="cRedir"></b>.</p>
+        <label class="scope"><input type="radio" name="scope" id="scopeRW" value="read write" checked><span><b>See and record doses</b><br><span class="small">It can mark doses as given, log symptoms, add appointments and start or end your shift. It still asks you first.</span></span></label>
         <label class="scope"><input type="radio" name="scope" id="scopeR" value="read"><span><b>Only see</b><br><span class="small">It can answer questions but can't change anything.</span></span></label>
       </div>
       <p class="err" id="cErr" role="alert"></p>
@@ -187,6 +213,7 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
     <button class="ghost" id="logoutBtn" type="button">Sign out</button>
   </header>
   <div class="duty" id="dutyBar"></div>
+  <div class="alert hidden" id="alertBar" role="alert"></div>
   <div id="noPatient" class="hidden" style="padding:48px max(4vw,16px)">
     <h1>Who are you caring for?</h1>
     <p class="small">Start a care team, then add medications and invite the other caregivers. If someone already started one, ask them to add your email.</p>
@@ -201,16 +228,39 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
       <ol class="timeline" id="timeline"></ol>
     </section>
     <aside>
-      <div><h2>Live activity</h2><ul class="feed" id="feed"></ul></div>
-      <div><h2>Medications</h2><ul class="list" id="medList"></ul><button type="button" id="addMedBtn" style="margin-top:10px">Add medication</button></div>
-      <div><h2>Care team</h2><ul class="list" id="teamList"></ul>
-        <form id="inviteForm" class="row" style="margin-top:10px"><label>Add by email<input id="inviteEmail" type="email" autocomplete="off"></label><button type="submit">Add</button></form>
-        <p class="err" id="inviteErr"></p></div>
-      <div><h2>Your calendar</h2><p class="small">Subscribe to keep every dose, with a 10-minute reminder, in Google or Apple Calendar.</p>
-        <div class="copy"><input id="calUrl" readonly aria-label="Calendar link"><button type="button" id="copyCal">Copy</button></div>
-        <p class="small" style="margin-top:8px"><a id="webcalLink" href="#">Open in Apple Calendar</a> · Google: Other calendars → From URL.</p></div>
-      <div><h2>Connected AI agents</h2><ul class="list" id="agentList"></ul>
-        <p class="small">Install the CareLive plugin in Claude Code and ask it to sign in. It will show a code to approve at <a href="/connect">/connect</a>.</p></div>
+      <div class="atabs" role="tablist" aria-label="Sections">
+        <button type="button" role="tab" data-tab="activity">Activity</button>
+        <button type="button" role="tab" data-tab="health">Health</button>
+        <button type="button" role="tab" data-tab="meds">Medications</button>
+        <button type="button" role="tab" data-tab="team">Team</button>
+        <button type="button" role="tab" data-tab="connect">Calendar &amp; AI</button>
+      </div>
+      <div class="pane" data-pane="activity">
+        <div id="nextApptBox"></div>
+        <div><h2>Live activity</h2><ul class="feed" id="feed"></ul></div>
+      </div>
+      <div class="pane" data-pane="health">
+        <div><h2>Symptoms</h2><p class="small" style="margin-top:-6px">Noticed something? Log it: the team sees it, and CareLive says whether to watch, call the doctor or call 911.</p>
+          <button type="button" class="primary" id="logSymBtn">Log a symptom</button>
+          <ul class="list" id="symList" style="margin-top:10px"></ul></div>
+        <div><h2>Appointments</h2><ul class="list" id="apptList"></ul><button type="button" id="addApptBtn" style="margin-top:10px">Add appointment</button></div>
+        <div><h2>Care details</h2><dl class="kv" id="careKv"></dl><button type="button" class="ghost" id="editCareBtn" style="margin-top:6px;padding:0">Edit</button></div>
+      </div>
+      <div class="pane" data-pane="meds">
+        <div><h2>Medications</h2><ul class="list" id="medList"></ul><button type="button" id="addMedBtn" style="margin-top:10px">Add medication</button></div>
+      </div>
+      <div class="pane" data-pane="team">
+        <div><h2>Care team</h2><ul class="list" id="teamList"></ul>
+          <form id="inviteForm" class="row" style="margin-top:10px"><label>Add by email<input id="inviteEmail" type="email" autocomplete="off"></label><button type="submit">Add</button></form>
+          <p class="err" id="inviteErr"></p></div>
+      </div>
+      <div class="pane" data-pane="connect">
+        <div><h2>Your calendar</h2><p class="small">Subscribe to keep every dose and appointment, with reminders, in Google or Apple Calendar.</p>
+          <div class="copy"><input id="calUrl" readonly aria-label="Calendar link"><button type="button" id="copyCal">Copy</button></div>
+          <p class="small" style="margin-top:8px"><a id="webcalLink" href="#">Open in Apple Calendar</a> · Google: Other calendars → From URL.</p></div>
+        <div><h2>Connected AI agents</h2><ul class="list" id="agentList"></ul>
+          <p class="small"><b>Claude Code:</b> install the CareLive plugin and ask it to sign in; approve its code at <a href="/connect">/connect</a>.<br><b>Claude Duet and other cloud agents:</b> add a custom connector with the address <code id="mcpUrl"></code>; you'll be asked to approve it here.</p></div>
+      </div>
     </aside>
   </main>
 </div>
@@ -244,6 +294,48 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
   <label>Notes for the team (optional)<textarea id="patNotes" rows="3"></textarea></label>
   <p class="err" id="patErr" role="alert"></p>
   <div class="acts"><button type="button" id="patCancel">Cancel</button><button class="primary" type="submit">Create care team</button></div>
+</form></dialog>
+
+<dialog id="symDlg"><form method="dialog" id="symForm">
+  <h2>Log a symptom</h2>
+  <div id="symAsk" style="display:grid;gap:14px">
+    <label>What did you notice?<input id="symText" maxlength="200" placeholder="More confused than usual" required></label>
+    <div><span style="font-weight:600;font-size:14px">How bad?</span><div class="seg" style="margin-top:4px">
+      <label><input type="radio" name="sev" id="sevMild" value="mild" checked>Mild</label>
+      <label><input type="radio" name="sev" id="sevMod" value="moderate">Moderate</label>
+      <label><input type="radio" name="sev" id="sevSev" value="severe">Severe</label></div></div>
+    <label>Details (optional)<textarea id="symNotes" rows="3" maxlength="1000" placeholder="When it started, temperature, what helped…"></textarea></label>
+  </div>
+  <div id="symResult" class="hidden"></div>
+  <p class="small" style="margin:0">If someone can't breathe, has chest pain, collapses or shows signs of a stroke, call 911 now. Don't wait to log it.</p>
+  <p class="err" id="symErr" role="alert"></p>
+  <div class="acts"><button type="button" id="symCancel">Cancel</button><button class="primary" type="submit" id="symGo">Log it</button></div>
+</form></dialog>
+
+<dialog id="apptDlg"><form method="dialog" id="apptForm">
+  <h2 id="apptTitle">Add appointment</h2>
+  <label>What<input id="apptWhat" maxlength="120" placeholder="Neurologist: Dr. Rao" required></label>
+  <div class="row"><label>Date<input type="date" id="apptDate" required></label><label>Time<input type="time" id="apptTime" required></label></div>
+  <div class="row"><label>Where<input id="apptWhere" maxlength="200"></label><label>Length (min)<input type="number" id="apptDur" min="5" max="1440" value="60"></label></div>
+  <label>Who's taking them?<select id="apptEscort"></select></label>
+  <label>Notes<textarea id="apptNotes" rows="2" maxlength="1000" placeholder="Questions to ask, bring the symptom log"></textarea></label>
+  <p class="err" id="apptErr" role="alert"></p>
+  <div class="acts"><button type="button" class="warn hidden" id="apptDelete">Cancel appointment</button><span style="flex:1"></span><button type="button" id="apptCancel">Close</button><button class="primary" type="submit">Save</button></div>
+</form></dialog>
+
+<dialog id="careDlg"><form method="dialog" id="careForm">
+  <h2>Care details</h2>
+  <div class="row"><label>Doctor<input id="careDoc" maxlength="100"></label><label>Doctor's phone<input id="carePhone" maxlength="40" type="tel"></label></div>
+  <label>Important notes (allergies, mobility…)<textarea id="careNotes" rows="4" maxlength="2000"></textarea></label>
+  <p class="err" id="careErr" role="alert"></p>
+  <div class="acts"><button type="button" id="careCancel">Cancel</button><button class="primary" type="submit">Save</button></div>
+</form></dialog>
+
+<dialog id="refillDlg"><form method="dialog" id="refillForm">
+  <h2 id="refillTitle">Picked up a refill</h2>
+  <label>How many doses?<input type="number" id="refillCount" min="1" max="1000" value="30" required></label>
+  <p class="err" id="refillErr" role="alert"></p>
+  <div class="acts"><button type="button" id="refillCancel">Cancel</button><button class="primary" type="submit">Add to supply</button></div>
 </form></dialog>
 
 <dialog id="dutyDlg"><form method="dialog" id="dutyForm">
@@ -280,6 +372,8 @@ const ago = (iso) => { const s = (Date.now() - new Date(iso)) / 1000; return s <
 // ---------- views ----------
 function show(view) { for (const v of ['authView', 'connectView', 'appView']) $(v).classList.toggle('hidden', v !== view); }
 const isConnect = location.pathname === '/connect';
+const isOAuth = location.pathname === '/oauth/authorize';
+const oauthReq = Object.fromEntries(new URLSearchParams(location.search));
 
 // ---------- auth ----------
 let mode = 'in';
@@ -323,7 +417,27 @@ async function bootConnect() {
     $('cTitle').textContent = `Allow ${d.client_name}?`; $('cGo').textContent = 'Allow';
   } catch (err) { cCode = ''; $('cCodeStep').classList.remove('hidden'); $('cErr').textContent = err.message; }
 }
+async function bootOAuth() {
+  show('connectView');
+  $('cCodeStep').classList.add('hidden'); $('cCodeLine').classList.add('hidden'); $('cRedirLine').classList.remove('hidden');
+  try {
+    const r = await api('/api/oauth/request?' + new URLSearchParams(oauthReq));
+    $('cAsk').classList.remove('hidden'); $('cDeny').classList.remove('hidden');
+    $('cClient').textContent = r.client_name; $('cUser').textContent = `${me.user.name} (${me.user.email})`; $('cRedir').textContent = r.redirect_host;
+    $('cTitle').textContent = `Allow ${r.client_name}?`; $('cGo').textContent = 'Allow';
+    if (!r.requested_scope.includes('write')) { $('scopeR').checked = true; $('scopeRW').disabled = true; }
+  } catch (err) { $('cErr').textContent = err.message; $('cGo').classList.add('hidden'); }
+}
+async function decideOAuth(approve) {
+  try {
+    const r = await api('/api/oauth/decide', { method: 'POST', body: { request: oauthReq, approve, scopes: $('scopeR').checked ? 'read' : 'read write' } });
+    $('cGo').disabled = true; $('cDeny').disabled = true;
+    $('cDone').classList.remove('hidden'); $('cDone').textContent = approve ? 'Approved. Taking you back to your agent…' : 'Denied. Taking you back…';
+    location.href = r.redirect;
+  } catch (err) { $('cErr').textContent = err.message; }
+}
 async function decide(approve) {
+  if (isOAuth) return decideOAuth(approve);
   try {
     const scopes = $('scopeR').checked ? 'read' : 'read write';
     const r = await api('/api/device/' + encodeURIComponent(cCode), { method: 'POST', body: { approve, scopes } });
@@ -335,6 +449,7 @@ async function decide(approve) {
 }
 $('connectForm').onsubmit = (e) => {
   e.preventDefault();
+  if (isOAuth) return decideOAuth(true);
   if (!cCode) { cCode = $('cCode').value.trim().toUpperCase(); history.replaceState(null, '', '/connect?code=' + encodeURIComponent(cCode)); return bootConnect(); }
   decide(true);
 };
@@ -345,10 +460,12 @@ async function boot() {
   if (!token) { show('authView'); setMode('in'); return; }
   try { me = await api('/api/me'); } catch { return; }
   if (isConnect) return bootConnect();
+  if (isOAuth) return bootOAuth();
   show('appView');
   $('meName').textContent = me.user.name;
   $('calUrl').value = me.calendar_url;
   $('webcalLink').href = me.calendar_url.replace(/^https?:/, 'webcal:');
+  $('mcpUrl').textContent = location.origin + '/mcp';
   renderAgents();
   if (!me.patients.some(p => p.id === pid)) pid = me.patients[0]?.id ?? null;
   $('patientSel').innerHTML = me.patients.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
@@ -363,8 +480,8 @@ $('patientSel').onchange = () => { pid = Number($('patientSel').value); store.se
 async function loadPatient() {
   store.set('carelive.patient', pid);
   detail = await api(`/api/patients/${pid}`);
-  renderDuty(); renderMeds(); renderTeam();
-  await Promise.all([loadDay(), loadFeed()]);
+  renderDuty(); renderMeds(); renderTeam(); renderCare();
+  await Promise.all([loadDay(), loadFeed(), loadHealth()]);
 }
 
 function renderDuty() {
@@ -448,7 +565,8 @@ function openStream() {
 function renderMeds() {
   $('medList').innerHTML = detail.medications.map(m => `<li><span class="grow"><b>${esc(m.name)}</b> ${esc(m.dose)}<br><span class="small">${esc(m.schedule_text)}</span></span>
     ${m.days_left === null ? '' : `<span class="supply${m.days_left <= 5 ? ' low' : ''}">${m.supply} left · ~${m.days_left} day${m.days_left === 1 ? '' : 's'}</span>`}
-    <button type="button" class="ghost" data-med="${m.id}">Edit</button></li>`).join('') || '<li class="small">None yet.</li>';
+    ${m.supply === null ? '' : `<button type="button" class="ghost" data-refill="${m.id}">Refill</button>`}<button type="button" class="ghost" data-med="${m.id}">Edit</button></li>`).join('') || '<li class="small">None yet.</li>';
+  $('medList').querySelectorAll('[data-refill]').forEach(b => b.onclick = () => { refilling = detail.medications.find(m => m.id === Number(b.dataset.refill)); $('refillTitle').textContent = `Picked up ${refilling.name}`; $('refillErr').textContent = ''; $('refillDlg').showModal(); });
   $('medList').querySelectorAll('[data-med]').forEach(b => b.onclick = () => openMed(detail.medications.find(m => m.id === Number(b.dataset.med))));
 }
 function openMed(m) {
@@ -504,6 +622,90 @@ $('patForm').onsubmit = async (e) => {
   try { const r = await api('/api/patients', { method: 'POST', body: { name: $('patName').value, notes: $('patNotes').value } }); pid = r.patient.id; $('patDlg').close(); boot(); }
   catch (err) { $('patErr').textContent = err.message; }
 };
+
+// ---------- side tabs ----------
+let tab = store.get('carelive.tab') || 'activity';
+function setTab(t) {
+  tab = t; store.set('carelive.tab', t);
+  document.querySelectorAll('.atabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === t));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('hidden', p.dataset.pane !== t));
+}
+document.querySelectorAll('.atabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+setTab(tab);
+
+// ---------- health: symptoms, appointments, care details ----------
+let refilling = null, editingAppt = null, appts = [];
+const LEVEL = { watch: 'Keep watching', call_doctor: 'Call the doctor', emergency: 'Call 911' };
+const fmtWhen = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+async function loadHealth() {
+  const [{ symptoms }, { appointments }] = await Promise.all([api(`/api/patients/${pid}/symptoms?days=14`), api(`/api/patients/${pid}/appointments?days=90`)]);
+  appts = appointments;
+  $('symList').innerHTML = symptoms.slice(0, 12).map(x => `<li><span class="grow"><b>${esc(x.symptom)}</b> <span class="small">${esc(x.severity)}</span><br><span class="small">${esc(x.logged_by)} · ${esc(ago(x.created_at))}${x.via.startsWith('agent:') ? ' · via ' + esc(x.via.slice(6)) : ''}${x.notes ? ' · “' + esc(x.notes) + '”' : ''}</span></span><span class="lvl lvl-${esc(x.level)}">${LEVEL[x.level]}</span></li>`).join('') || '<li class="small">Nothing logged in the last two weeks.</li>';
+  $('apptList').innerHTML = appointments.map((a, i) => { const d = new Date(a.starts_at); return `<li class="appt"><div class="cal" aria-hidden="true"><span>${esc(d.toLocaleDateString([], { month: 'short' }))}</span><b>${d.getDate()}</b></div>
+    <div><b>${esc(a.title)}</b><br><span class="small">${esc(fmtWhen(a.starts_at))}${a.location ? ' · ' + esc(a.location) : ''}</span><br>
+    <span class="small">${a.escort ? esc(a.escort.name) + ' is taking them' : '<span style="color:var(--warn);font-weight:600">Nobody is taking them yet</span>'}</span>
+    <button type="button" class="ghost" data-appt="${i}" style="padding:0 6px;min-height:32px">Edit</button></div></li>`; }).join('') || '<li class="small">No appointments coming up.</li>';
+  $('apptList').querySelectorAll('[data-appt]').forEach(b => b.onclick = () => openAppt(appts[b.dataset.appt]));
+  const next = appointments[0];
+  $('nextApptBox').innerHTML = next ? `<h2>Next appointment</h2><div class="appt"><div class="cal" aria-hidden="true"><span>${esc(new Date(next.starts_at).toLocaleDateString([], { month: 'short' }))}</span><b>${new Date(next.starts_at).getDate()}</b></div><div><b>${esc(next.title)}</b><br><span class="small">${esc(fmtWhen(next.starts_at))}${next.location ? ' · ' + esc(next.location) : ''}<br>${next.escort ? esc(next.escort.name) + ' is taking them' : 'Nobody is taking them yet'}</span></div></div>` : '';
+  // Red bar for an emergency-level symptom in the last 6 hours.
+  const em = symptoms.find(x => x.level === 'emergency' && Date.now() - new Date(x.created_at) < 6 * 3600e3);
+  $('alertBar').classList.toggle('hidden', !em);
+  if (em) $('alertBar').innerHTML = `<b>${esc(em.logged_by)} logged an emergency ${esc(ago(em.created_at))}: ${esc(em.symptom)}</b><span>If it is still happening, call 911 now. Then check in with ${esc(em.logged_by)}.</span>`;
+}
+
+function renderCare() {
+  const p = detail.patient;
+  $('careKv').innerHTML = `<dt>Doctor</dt><dd>${esc(p.doctor_name || 'Not set')}${p.doctor_phone ? ` · <a href="tel:${esc(p.doctor_phone)}">${esc(p.doctor_phone)}</a>` : ''}</dd><dt>Notes</dt><dd>${esc(p.care_notes || p.notes || 'None')}</dd>`;
+}
+$('editCareBtn').onclick = () => { const p = detail.patient; $('careDoc').value = p.doctor_name || ''; $('carePhone').value = p.doctor_phone || ''; $('careNotes').value = p.care_notes || ''; $('careErr').textContent = ''; $('careDlg').showModal(); };
+$('careCancel').onclick = () => $('careDlg').close();
+$('careForm').onsubmit = async (e) => { e.preventDefault(); try { await api(`/api/patients/${pid}`, { method: 'PUT', body: { doctor_name: $('careDoc').value, doctor_phone: $('carePhone').value, care_notes: $('careNotes').value } }); $('careDlg').close(); loadPatient(); } catch (err) { $('careErr').textContent = err.message; } };
+
+let symDone = false;
+$('logSymBtn').onclick = () => { symDone = false; $('symText').value = ''; $('symNotes').value = ''; $('sevMild').checked = true; $('symAsk').classList.remove('hidden'); $('symResult').classList.add('hidden'); $('symGo').textContent = 'Log it'; $('symCancel').classList.remove('hidden'); $('symErr').textContent = ''; $('symDlg').showModal(); };
+$('symCancel').onclick = () => $('symDlg').close();
+$('symForm').onsubmit = async (e) => {
+  e.preventDefault();
+  if (symDone) { $('symDlg').close(); return; }
+  try {
+    const sev = document.querySelector('input[name=sev]:checked').value;
+    const r = await api(`/api/patients/${pid}/symptoms`, { method: 'POST', body: { symptom: $('symText').value, severity: sev, notes: $('symNotes').value } });
+    symDone = true;
+    $('symAsk').classList.add('hidden'); $('symCancel').classList.add('hidden');
+    $('symResult').className = `advice lvl-${r.level}`;
+    $('symResult').innerHTML = `<b>${LEVEL[r.level]}</b><span>${esc(r.why)}</span><span>${esc(r.advice)}</span><span class="small" style="color:inherit;opacity:.85">${esc(r.disclaimer)} The team can see this now.</span>`;
+    $('symGo').textContent = 'Done';
+    loadPatient();
+  } catch (err) { $('symErr').textContent = err.message; }
+};
+
+function openAppt(a) {
+  editingAppt = a || null;
+  $('apptTitle').textContent = a ? 'Edit appointment' : 'Add appointment';
+  const d = a ? new Date(a.starts_at) : (() => { const x = new Date(); x.setDate(x.getDate() + 1); x.setHours(10, 0, 0, 0); return x; })();
+  $('apptWhat').value = a?.title || ''; $('apptDate').value = ymd(d); $('apptTime').value = d.toTimeString().slice(0, 5);
+  $('apptWhere').value = a?.location || ''; $('apptDur').value = a?.duration_min || 60; $('apptNotes').value = a?.notes || '';
+  $('apptEscort').innerHTML = '<option value="">Not decided yet</option>' + detail.team.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('');
+  $('apptEscort').value = a?.escort?.id ?? '';
+  $('apptDelete').classList.toggle('hidden', !a); $('apptErr').textContent = '';
+  $('apptDlg').showModal();
+}
+$('addApptBtn').onclick = () => openAppt();
+$('apptCancel').onclick = () => $('apptDlg').close();
+$('apptDelete').onclick = async () => { await api(`/api/patients/${pid}/appointments/${editingAppt.id}`, { method: 'DELETE' }); $('apptDlg').close(); loadPatient(); };
+$('apptForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const [y, mo, d] = $('apptDate').value.split('-').map(Number); const [h, mi] = $('apptTime').value.split(':').map(Number);
+  const body = { title: $('apptWhat').value, starts_at: new Date(y, mo - 1, d, h, mi).toISOString(), location: $('apptWhere').value, duration_min: Number($('apptDur').value), notes: $('apptNotes').value };
+  if ($('apptEscort').value) body.escort_id = Number($('apptEscort').value); else if (editingAppt) body.escort_id = null;
+  try { await api(editingAppt ? `/api/patients/${pid}/appointments/${editingAppt.id}` : `/api/patients/${pid}/appointments`, { method: editingAppt ? 'PUT' : 'POST', body }); $('apptDlg').close(); loadPatient(); }
+  catch (err) { $('apptErr').textContent = err.message; }
+};
+
+$('refillCancel').onclick = () => $('refillDlg').close();
+$('refillForm').onsubmit = async (e) => { e.preventDefault(); try { const m = await api(`/api/patients/${pid}/medications/${refilling.id}/refill`, { method: 'POST', body: { count: Number($('refillCount').value) } }); $('refillDlg').close(); toast(`${m.name}: ${m.supply} doses on hand, about ${m.days_left} days.`); loadPatient(); } catch (err) { $('refillErr').textContent = err.message; } };
 
 // Keep statuses (due → overdue) fresh even when nothing else changes.
 setInterval(() => { if (pid && !document.hidden && $('appView').offsetParent !== null && !document.querySelector('dialog[open]')) loadDay(); }, 60000);
