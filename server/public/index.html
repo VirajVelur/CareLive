@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CareLive</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300a86b'/%3E%3Cpath d='M9 16h14M16 9v14' stroke='white' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#04140d);--ink:light-dark(#0b0f0d,#eaf5ef);--em:#00a86b;--emk:light-dark(#007a4e,#3fd69a);--emt:light-dark(#e6f7ef,#0c2c1e);--pk:light-dark(#ffd6e0,#4a2430);--pki:light-dark(#3b0f1c,#ffd6e0);--line:light-dark(#0b0f0d,#2f4a3d);--hair:light-dark(#0b0f0d1f,#ffffff1f);--mute:light-dark(#4a5751,#a9c2b5);--warn:light-dark(#b3261e,#ff8a80);--warnbg:light-dark(#fde8e6,#3b1512)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,-apple-system,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:800;line-height:1.08;margin:0}
+h1{font-size:clamp(30px,4vw,44px)}
+h2{font-size:22px;margin-bottom:12px}
+button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;padding:0 18px;border-radius:10px;border:2.5px solid var(--line);background:var(--bg);font-weight:600;cursor:pointer}
+button.primary{background:var(--em);border-color:var(--em);color:#04140d}
+button.ghost{border-color:transparent;background:transparent;text-decoration:underline;text-underline-offset:3px;padding:0 8px}
+button.warn{border-color:var(--warn);color:var(--warn)}
+button:disabled{opacity:.5;cursor:default}
+input,select,textarea{width:100%;min-height:44px;padding:8px 12px;border:2px solid var(--hair);border-radius:10px;background:var(--bg)}
+input:focus,select:focus,textarea:focus{border-color:var(--emk)}
+:focus-visible{outline:3px solid var(--emk);outline-offset:2px}
+label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.small{font-size:14px;color:var(--mute)}
+.err{color:var(--warn);font-weight:600;min-height:1.5em}
+a{color:var(--emk)}
+.hidden{display:none !important}
+
+/* sign-in */
+.auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.auth .brand{background:var(--em);color:#04140d;padding:clamp(28px,6vw,72px);display:flex;flex-direction:column;justify-content:space-between;gap:32px}
+.auth .brand p{font-size:19px;max-width:30ch}
+.auth .formside{padding:clamp(28px,6vw,72px);display:grid;align-content:center;gap:16px;max-width:520px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px}
+.logo svg{width:34px;height:34px}
+.pillbox{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;max-width:420px}
+.pillbox div{aspect-ratio:1;border-radius:10px;background:#ffffff55;border:2.5px solid #04140d;display:grid;place-items:center;font-size:13px;font-weight:600}
+.pillbox div.full::after{content:"";width:42%;aspect-ratio:2/1;border-radius:99px;background:var(--pk);border:2px solid #04140d}
+.tabs{display:flex;gap:6px}
+.tabs button{flex:1}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+
+/* app */
+header.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding:12px max(4vw,16px);border-bottom:3px solid var(--line)}
+header.bar .grow{flex:1}
+.duty{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:14px max(4vw,16px);background:var(--pk);color:var(--pki)}
+.duty b{font-size:18px}
+.duty button{border-color:var(--pki);color:var(--pki);background:transparent}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:0}
+main>section{padding:24px max(4vw,16px)}
+main>aside{padding:24px max(4vw,16px);border-left:3px solid var(--line);display:grid;gap:28px;align-content:start}
+.dayhead{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-bottom:18px}
+.dayhead .grow{flex:1}
+.daynav{display:flex;gap:6px}
+.daynav button{padding:0 14px}
+
+.timeline{list-style:none;padding:0;margin:0;position:relative}
+.timeline::before{content:"";position:absolute;left:62px;top:8px;bottom:8px;width:3px;background:var(--hair)}
+.dose{display:grid;grid-template-columns:52px 24px minmax(0,1fr);gap:0 10px;align-items:start;margin-bottom:14px}
+.dose time{font-weight:800;font-size:17px;text-align:right;padding-top:14px}
+.dot{width:20px;height:20px;border-radius:50%;border:3px solid var(--line);background:var(--bg);margin-top:16px;position:relative;z-index:1}
+.card{border:2.5px solid var(--line);border-radius:14px;padding:12px 14px;display:grid;gap:6px;background:var(--bg)}
+.card .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.card .name{font-weight:800;font-size:18px}
+.tag{font-size:13px;font-weight:600;padding:2px 9px;border-radius:99px;border:2px solid currentColor;white-space:nowrap}
+.card .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.note{font-size:14px;background:var(--pk);color:var(--pki);padding:6px 10px;border-radius:8px}
+.s-given .dot{background:var(--em);border-color:var(--em)}
+.s-given .card{background:var(--emt);border-color:var(--emt)}
+.s-given .tag{color:var(--emk)}
+.s-due .dot{background:var(--pk)}
+.s-due .card{border-width:4px}
+.s-due .tag{color:var(--ink)}
+.s-overdue .dot{background:var(--warn);border-color:var(--warn)}
+.s-overdue .card{border-color:var(--warn)}
+.s-overdue .tag{color:var(--warn)}
+.s-upcoming .tag{color:var(--mute)}
+.s-upcoming .card{border-color:var(--hair)}
+.who{font-weight:600}
+.empty{border:2.5px dashed var(--hair);border-radius:14px;padding:24px;text-align:center;color:var(--mute)}
+
+.feed{list-style:none;padding:0;margin:0;display:grid;gap:10px;max-height:340px;overflow:auto}
+.feed li{display:grid;grid-template-columns:10px minmax(0,1fr);gap:10px;font-size:15px}
+.feed li::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--hair);margin-top:7px}
+.feed li.k-dose::before{background:var(--em)}
+.feed li.k-refill::before{background:var(--warn)}
+.feed li.k-duty::before{background:var(--pk);border:2px solid var(--pki)}
+.feed li.fresh{animation:flash 1.6s ease-out}
+@keyframes flash{from{background:var(--pk)}to{background:transparent}}
+@media (prefers-reduced-motion:reduce){.feed li.fresh{animation:none}}
+.list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.list li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 0;border-bottom:2px solid var(--hair)}
+.list li .grow{flex:1}
+.supply{font-size:13px;font-weight:600;padding:2px 8px;border-radius:6px;background:var(--emt);color:var(--emk)}
+.supply.low{background:var(--warnbg);color:var(--warn)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+.row>*{flex:1 1 140px}
+.copy{display:flex;gap:8px}
+.copy input{font-size:14px}
+
+dialog{border:3px solid var(--line);border-radius:16px;padding:0;width:min(520px,calc(100vw - 32px));background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:#04140d99}
+dialog form{padding:22px;display:grid;gap:14px}
+dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+
+/* connect (agent approval) */
+.connect{max-width:560px;margin:6vh auto;padding:0 16px}
+.consent{border:3px solid var(--line);border-radius:18px;overflow:hidden}
+.consent .head{background:var(--em);color:#04140d;padding:22px}
+.consent .body{padding:22px;display:grid;gap:14px}
+.scope{display:flex;gap:12px;align-items:flex-start;padding:12px;border:2px solid var(--hair);border-radius:12px;cursor:pointer}
+.scope input{width:22px;min-height:22px;margin-top:3px;flex:none}
+.code{font-size:30px;font-weight:800;letter-spacing:.08em;background:var(--pk);color:var(--pki);padding:6px 14px;border-radius:10px;display:inline-block}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;z-index:20;max-width:calc(100vw - 32px)}
+
+@media (max-width:860px){main{grid-template-columns:minmax(0,1fr)}main>aside{border-left:0;border-top:3px solid var(--line)}.auth{grid-template-columns:minmax(0,1fr)}.auth .brand{min-height:auto}}
+@media (max-width:480px){.timeline::before{left:52px}.dose{grid-template-columns:44px 20px minmax(0,1fr);gap:0 6px}.dose time{font-size:15px}}
+</style>
+</head>
+<body>
+
+<!-- Sign in / create account -->
+<div id="authView" class="auth hidden">
+  <div class="brand">
+    <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#04140d"/><path d="M9 16h14M16 9v14" stroke="#00a86b" stroke-width="4" stroke-linecap="round"/></svg>CareLive</div>
+    <div>
+      <h1>Every dose, who gave it, and when. Shared with the whole care team.</h1>
+      <p>Your family, your phone and your AI agent all see the same medication record, so nobody misses a dose or gives one twice.</p>
+    </div>
+    <div class="pillbox" aria-hidden="true"><div class="full">M</div><div class="full">T</div><div class="full">W</div><div class="full">T</div><div>F</div><div>S</div><div>S</div></div>
+  </div>
+  <div class="formside">
+    <div class="tabs" role="tablist">
+      <button id="tabIn" role="tab" aria-selected="true" type="button">Sign in</button>
+      <button id="tabUp" role="tab" aria-selected="false" type="button">Create account</button>
+    </div>
+    <form id="authForm" novalidate>
+      <div style="display:grid;gap:12px">
+        <label id="nameWrap" class="hidden">Your name<input id="authName" autocomplete="name"></label>
+        <label>Email<input id="authEmail" type="email" autocomplete="email" required></label>
+        <label>Password<input id="authPass" type="password" autocomplete="current-password" required minlength="8"></label>
+        <p class="err" id="authErr" role="alert"></p>
+        <button class="primary" id="authBtn" type="submit">Sign in</button>
+      </div>
+    </form>
+    <p class="small">Demo: asha@example.com or ben@example.com, password <b>carelive-demo-2026</b> (after <code>npm run seed</code>).</p>
+  </div>
+</div>
+
+<!-- Agent approval: /connect?code=XXXX-XXXX -->
+<div id="connectView" class="connect hidden">
+  <div class="consent">
+    <div class="head"><div class="logo" style="margin-bottom:14px"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#04140d"/><path d="M9 16h14M16 9v14" stroke="#00a86b" stroke-width="4" stroke-linecap="round"/></svg>CareLive</div>
+      <h1 style="font-size:28px" id="cTitle">Connect an AI agent</h1></div>
+    <form class="body" id="connectForm">
+      <div id="cCodeStep">
+        <label>Code shown by your agent<input id="cCode" autocomplete="off" placeholder="ABCD-EFGH" style="text-transform:uppercase"></label>
+      </div>
+      <div id="cAsk" class="hidden" style="display:grid;gap:14px">
+        <p><b id="cClient"></b> wants to use CareLive as <b id="cUser"></b>. It will see the people you care for, their medications, the schedule, and who gave each dose.</p>
+        <p class="small">Check this code matches the one your agent showed you: <span class="code" id="cShow"></span></p>
+        <label class="scope"><input type="radio" name="scope" id="scopeRW" value="read write" checked><span><b>See and record doses</b><br><span class="small">It can mark a dose as given and start or end your shift. It still asks you first.</span></span></label>
+        <label class="scope"><input type="radio" name="scope" id="scopeR" value="read"><span><b>Only see</b><br><span class="small">It can answer questions but can't change anything.</span></span></label>
+      </div>
+      <p class="err" id="cErr" role="alert"></p>
+      <div id="cDone" class="hidden note" style="font-size:16px"></div>
+      <div class="acts" style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" id="cDeny" class="hidden">Deny</button>
+        <button type="submit" class="primary" id="cGo">Continue</button>
+        <a href="/" id="cHome" class="hidden" style="align-self:center">Go to CareLive</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Main app -->
+<div id="appView" class="hidden">
+  <header class="bar">
+    <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#00a86b"/><path d="M9 16h14M16 9v14" stroke="#04140d" stroke-width="4" stroke-linecap="round"/></svg>CareLive</div>
+    <label class="grow" style="max-width:280px"><span class="hidden">Patient</span><select id="patientSel" aria-label="Patient"></select></label>
+    <span class="grow"></span>
+    <span class="small" id="meName"></span>
+    <button class="ghost" id="newPatientBtn" type="button">Add a person</button>
+    <button class="ghost" id="logoutBtn" type="button">Sign out</button>
+  </header>
+  <div class="duty" id="dutyBar"></div>
+  <div id="noPatient" class="hidden" style="padding:48px max(4vw,16px)">
+    <h1>Who are you caring for?</h1>
+    <p class="small">Start a care team, then add medications and invite the other caregivers. If someone already started one, ask them to add your email.</p>
+    <button class="primary" id="firstPatientBtn" type="button">Add a person</button>
+  </div>
+  <main id="mainGrid">
+    <section>
+      <div class="dayhead">
+        <div class="grow"><p class="small" style="margin:0" id="dayLabel"></p><h1 id="dayTitle">Today</h1></div>
+        <div class="daynav"><button type="button" id="prevDay" aria-label="Previous day">‹</button><button type="button" id="todayBtn">Today</button><button type="button" id="nextDay" aria-label="Next day">›</button></div>
+      </div>
+      <ol class="timeline" id="timeline"></ol>
+    </section>
+    <aside>
+      <div><h2>Live activity</h2><ul class="feed" id="feed"></ul></div>
+      <div><h2>Medications</h2><ul class="list" id="medList"></ul><button type="button" id="addMedBtn" style="margin-top:10px">Add medication</button></div>
+      <div><h2>Care team</h2><ul class="list" id="teamList"></ul>
+        <form id="inviteForm" class="row" style="margin-top:10px"><label>Add by email<input id="inviteEmail" type="email" autocomplete="off"></label><button type="submit">Add</button></form>
+        <p class="err" id="inviteErr"></p></div>
+      <div><h2>Your calendar</h2><p class="small">Subscribe to keep every dose, with a 10-minute reminder, in Google or Apple Calendar.</p>
+        <div class="copy"><input id="calUrl" readonly aria-label="Calendar link"><button type="button" id="copyCal">Copy</button></div>
+        <p class="small" style="margin-top:8px"><a id="webcalLink" href="#">Open in Apple Calendar</a> · Google: Other calendars → From URL.</p></div>
+      <div><h2>Connected AI agents</h2><ul class="list" id="agentList"></ul>
+        <p class="small">Install the CareLive plugin in Claude Code and ask it to sign in. It will show a code to approve at <a href="/connect">/connect</a>.</p></div>
+    </aside>
+  </main>
+</div>
+
+<!-- Dialogs -->
+<dialog id="giveDlg"><form method="dialog" id="giveForm">
+  <h2 id="giveTitle">Give medication</h2>
+  <p id="giveSub" class="small" style="margin:0"></p>
+  <div class="note hidden" id="giveNote"></div>
+  <label>Given at<input type="time" id="giveTime" required></label>
+  <label>Note (optional)<input id="giveNotes" maxlength="500"></label>
+  <p class="err" id="giveErr" role="alert"></p>
+  <div class="acts"><button type="button" id="giveCancel">Cancel</button><button class="primary" type="submit">I gave it</button></div>
+</form></dialog>
+
+<dialog id="medDlg"><form method="dialog" id="medForm">
+  <h2 id="medTitle">Add medication</h2>
+  <div class="row"><label>Name<input id="medName" required></label><label>Dose<input id="medDose" placeholder="10 mg"></label></div>
+  <label>Instructions<input id="medInstr" placeholder="With food"></label>
+  <label>Schedule<select id="medType"><option value="fixed">At set times every day</option><option value="interval">Every N hours after the last dose</option></select></label>
+  <label id="timesWrap">Times (24-hour, comma separated)<input id="medTimes" placeholder="08:00, 20:00"></label>
+  <div class="row hidden" id="intWrap"><label>Every (hours)<input id="medInt" type="number" min="1" max="168" step="0.5" value="24"></label><label>Usual time<input id="medAnchor" type="time" value="08:00"></label></div>
+  <label>Doses on hand (optional)<input id="medSupply" type="number" min="0" placeholder="Leave blank to not track"></label>
+  <p class="err" id="medErr" role="alert"></p>
+  <div class="acts"><button type="button" class="warn hidden" id="medDelete">Stop this medication</button><span style="flex:1"></span><button type="button" id="medCancel">Cancel</button><button class="primary" type="submit">Save</button></div>
+</form></dialog>
+
+<dialog id="patDlg"><form method="dialog" id="patForm">
+  <h2>Add a person you care for</h2>
+  <label>Name<input id="patName" required></label>
+  <label>Notes for the team (optional)<textarea id="patNotes" rows="3"></textarea></label>
+  <p class="err" id="patErr" role="alert"></p>
+  <div class="acts"><button type="button" id="patCancel">Cancel</button><button class="primary" type="submit">Create care team</button></div>
+</form></dialog>
+
+<dialog id="dutyDlg"><form method="dialog" id="dutyForm">
+  <h2>Start my shift</h2>
+  <label>For how many hours?<input type="number" id="dutyHours" min="0.25" max="72" step="0.25" value="8"></label>
+  <p class="err" id="dutyErr"></p>
+  <div class="acts"><button type="button" id="dutyCancel">Cancel</button><button class="primary" type="submit">I'm on duty</button></div>
+</form></dialog>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} } };
+let token = store.get('carelive.token');
+let me = null, pid = Number(store.get('carelive.patient')) || null, detail = null, day = new Date(), stream = null, editingMed = null, giving = null;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { method: opts.method || 'GET', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && !opts.anon) { signOut(true); throw new Error('Please sign in again.'); }
+  if (!r.ok) throw Object.assign(new Error(data.message || 'Something went wrong.'), { data, status: r.status });
+  return data;
+}
+function toast(msg) {
+  const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg;
+  document.body.append(t); setTimeout(() => t.remove(), 4200);
+}
+const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const sameDay = (a, b) => ymd(a) === ymd(b);
+const ago = (iso) => { const s = (Date.now() - new Date(iso)) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(iso).toLocaleDateString(); };
+
+// ---------- views ----------
+function show(view) { for (const v of ['authView', 'connectView', 'appView']) $(v).classList.toggle('hidden', v !== view); }
+const isConnect = location.pathname === '/connect';
+
+// ---------- auth ----------
+let mode = 'in';
+function setMode(m) {
+  mode = m;
+  $('tabIn').setAttribute('aria-selected', m === 'in'); $('tabUp').setAttribute('aria-selected', m === 'up');
+  $('nameWrap').classList.toggle('hidden', m === 'in');
+  $('authBtn').textContent = m === 'in' ? 'Sign in' : 'Create account';
+  $('authPass').autocomplete = m === 'in' ? 'current-password' : 'new-password';
+  $('authErr').textContent = '';
+}
+$('tabIn').onclick = () => setMode('in');
+$('tabUp').onclick = () => setMode('up');
+$('authForm').onsubmit = async (e) => {
+  e.preventDefault(); $('authErr').textContent = ''; $('authBtn').disabled = true;
+  try {
+    const body = { email: $('authEmail').value, password: $('authPass').value, name: $('authName').value, client: 'web' };
+    const r = await api(mode === 'in' ? '/api/login' : '/api/signup', { method: 'POST', body, anon: true });
+    token = r.token; store.set('carelive.token', token); $('authPass').value = '';
+    boot();
+  } catch (err) { $('authErr').textContent = err.message; }
+  finally { $('authBtn').disabled = false; }
+};
+function signOut(silent) {
+  if (!silent && token) fetch('/api/logout', { method: 'POST', headers: { authorization: 'Bearer ' + token } });
+  token = null; store.set('carelive.token', null); stream?.close(); stream = null; me = null;
+  boot();
+}
+$('logoutBtn').onclick = () => signOut();
+
+// ---------- connect an agent ----------
+let cCode = new URLSearchParams(location.search).get('code') || '';
+async function bootConnect() {
+  show('connectView');
+  $('cErr').textContent = '';
+  if (!cCode) { $('cCodeStep').classList.remove('hidden'); $('cAsk').classList.add('hidden'); $('cGo').textContent = 'Continue'; return; }
+  try {
+    const d = await api('/api/device/' + encodeURIComponent(cCode));
+    $('cCodeStep').classList.add('hidden'); $('cAsk').classList.remove('hidden'); $('cDeny').classList.remove('hidden');
+    $('cClient').textContent = d.client_name; $('cUser').textContent = `${me.user.name} (${me.user.email})`; $('cShow').textContent = d.user_code;
+    $('cTitle').textContent = `Allow ${d.client_name}?`; $('cGo').textContent = 'Allow';
+  } catch (err) { cCode = ''; $('cCodeStep').classList.remove('hidden'); $('cErr').textContent = err.message; }
+}
+async function decide(approve) {
+  try {
+    const scopes = $('scopeR').checked ? 'read' : 'read write';
+    const r = await api('/api/device/' + encodeURIComponent(cCode), { method: 'POST', body: { approve, scopes } });
+    $('cAsk').classList.add('hidden'); $('cDeny').classList.add('hidden'); $('cGo').classList.add('hidden'); $('cHome').classList.remove('hidden');
+    $('cDone').classList.remove('hidden');
+    $('cDone').textContent = approve ? `Done. ${r.client_name} is connected${r.scopes === 'read' ? ' with view-only access' : ''}. Go back to your agent; it will finish signing in by itself.` : 'Denied. The agent was not connected.';
+    $('cTitle').textContent = approve ? 'Agent connected' : 'Not connected';
+  } catch (err) { $('cErr').textContent = err.message; }
+}
+$('connectForm').onsubmit = (e) => {
+  e.preventDefault();
+  if (!cCode) { cCode = $('cCode').value.trim().toUpperCase(); history.replaceState(null, '', '/connect?code=' + encodeURIComponent(cCode)); return bootConnect(); }
+  decide(true);
+};
+$('cDeny').onclick = () => decide(false);
+
+// ---------- main app ----------
+async function boot() {
+  if (!token) { show('authView'); setMode('in'); return; }
+  try { me = await api('/api/me'); } catch { return; }
+  if (isConnect) return bootConnect();
+  show('appView');
+  $('meName').textContent = me.user.name;
+  $('calUrl').value = me.calendar_url;
+  $('webcalLink').href = me.calendar_url.replace(/^https?:/, 'webcal:');
+  renderAgents();
+  if (!me.patients.some(p => p.id === pid)) pid = me.patients[0]?.id ?? null;
+  $('patientSel').innerHTML = me.patients.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  const has = !!pid;
+  $('noPatient').classList.toggle('hidden', has); $('mainGrid').classList.toggle('hidden', !has); $('dutyBar').classList.toggle('hidden', !has);
+  $('patientSel').parentElement.classList.toggle('hidden', !has);
+  if (has) { $('patientSel').value = pid; await loadPatient(); }
+  openStream();
+}
+$('patientSel').onchange = () => { pid = Number($('patientSel').value); store.set('carelive.patient', pid); loadPatient(); };
+
+async function loadPatient() {
+  store.set('carelive.patient', pid);
+  detail = await api(`/api/patients/${pid}`);
+  renderDuty(); renderMeds(); renderTeam();
+  await Promise.all([loadDay(), loadFeed()]);
+}
+
+function renderDuty() {
+  const d = detail.on_duty;
+  const mine = d.find(s => s.user.id === me.user.id);
+  const who = d.length ? d.map(s => `<b>${esc(s.user.id === me.user.id ? 'You are' : s.user.name + ' is')} on duty</b> <span>until ${esc(fmtTime(s.end_at))}</span>`).join(' · ') : '<b>Nobody is on duty right now</b>';
+  $('dutyBar').innerHTML = `<span style="flex:1">${who}</span>` + (mine ? '<button type="button" id="endDuty">End my shift</button>' : '<button type="button" id="startDuty">Start my shift</button>');
+  if (mine) $('endDuty').onclick = async () => { await api(`/api/patients/${pid}/duty`, { method: 'DELETE' }); loadPatient(); };
+  else $('startDuty').onclick = () => { $('dutyErr').textContent = ''; $('dutyDlg').showModal(); };
+}
+$('dutyCancel').onclick = () => $('dutyDlg').close();
+$('dutyForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api(`/api/patients/${pid}/duty`, { method: 'POST', body: { hours: Number($('dutyHours').value) } }); $('dutyDlg').close(); loadPatient(); }
+  catch (err) { $('dutyErr').textContent = err.message; }
+};
+
+async function loadDay() {
+  const today = new Date();
+  $('dayTitle').textContent = sameDay(day, today) ? 'Today' : day.toLocaleDateString([], { weekday: 'long' });
+  $('dayLabel').textContent = `${detail.patient.name} · ${day.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}`;
+  const { doses } = await api(`/api/patients/${pid}/schedule?from=${ymd(day)}&days=1`);
+  if (!doses.length) { $('timeline').innerHTML = `<li class="empty">No doses scheduled${detail.medications.length ? ' this day' : '. Add a medication to start the schedule'}.</li>`; return; }
+  const label = { given: 'Given', due: 'Due now', overdue: 'Overdue', upcoming: 'Upcoming' };
+  $('timeline').innerHTML = doses.map((d, i) => {
+    const by = d.status === 'given'
+      ? `<div><span class="who">${esc(d.given_by.id === me.user.id ? 'You' : d.given_by.name)}</span> gave it at ${esc(fmtTime(d.given_at))}${d.via.startsWith('agent:') ? ` · recorded by ${esc(d.via.slice(6))}` : d.recorded_by.id !== d.given_by.id ? ` · recorded by ${esc(d.recorded_by.name)}` : ''}${d.notes ? ` · “${esc(d.notes)}”` : ''}</div>`
+      : '';
+    const canUndo = d.status === 'given' && (d.given_by.id === me.user.id || d.recorded_by.id === me.user.id);
+    const acts = d.status === 'given' ? (canUndo ? `<div class="acts"><button type="button" class="ghost" data-undo="${d.administration_id}">Undo</button></div>` : '')
+      : d.projected ? '<div class="small">Time depends on when the earlier dose is given.</div>'
+      : `<div class="acts"><button type="button" class="${d.status === 'upcoming' ? '' : 'primary'}" data-give="${i}">Give now</button></div>`;
+    return `<li class="dose s-${d.status}"><time datetime="${esc(d.scheduled_for)}">${esc(fmtTime(d.scheduled_for).replace(/\s?[AP]M$/i, ''))}<span class="small" style="display:block;font-weight:400">${esc((fmtTime(d.scheduled_for).match(/[AP]M$/i) || [''])[0])}</span></time><span class="dot" aria-hidden="true"></span>
+      <div class="card"><div class="top"><span class="name">${esc(d.medication)}</span><span class="small">${esc(d.dose)}</span><span class="tag">${label[d.status]}</span></div>
+      ${d.instructions ? `<div class="small">${esc(d.instructions)}</div>` : ''}${d.note ? `<div class="note">${esc(d.note)}</div>` : ''}${by}${acts}</div></li>`;
+  }).join('');
+  $('timeline').querySelectorAll('[data-give]').forEach(b => b.onclick = () => openGive(doses[b.dataset.give]));
+  $('timeline').querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => { await api(`/api/doses/${b.dataset.undo}`, { method: 'DELETE' }); toast('Dose record removed.'); loadPatient(); });
+}
+$('prevDay').onclick = () => { day.setDate(day.getDate() - 1); loadDay(); };
+$('nextDay').onclick = () => { day.setDate(day.getDate() + 1); loadDay(); };
+$('todayBtn').onclick = () => { day = new Date(); loadDay(); };
+
+function openGive(d) {
+  giving = d;
+  $('giveTitle').textContent = `Give ${d.medication}${d.dose ? ' ' + d.dose : ''}`;
+  $('giveSub').textContent = `Scheduled for ${new Date(d.scheduled_for).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}. ${d.instructions || ''}`;
+  $('giveNote').classList.toggle('hidden', !d.note); $('giveNote').textContent = d.note || '';
+  const n = new Date(); $('giveTime').value = `${String(n.getHours()).padStart(2, '0')}:${String(n.getMinutes()).padStart(2, '0')}`;
+  $('giveNotes').value = ''; $('giveErr').textContent = '';
+  $('giveDlg').showModal();
+}
+$('giveCancel').onclick = () => $('giveDlg').close();
+$('giveForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const [h, m] = $('giveTime').value.split(':').map(Number);
+  const at = new Date(); at.setHours(h, m, 0, 0);
+  try {
+    const r = await api(`/api/patients/${pid}/doses`, { method: 'POST', body: { medication_id: giving.medication_id, scheduled_for: giving.scheduled_for, given_at: at.toISOString(), notes: $('giveNotes').value } });
+    $('giveDlg').close();
+    toast(r.warnings.length ? r.warnings.join(' ') : `${giving.medication} recorded. The team can see it now.`);
+    loadPatient();
+  } catch (err) { $('giveErr').textContent = err.message; }
+};
+
+async function loadFeed() {
+  const { activity } = await api(`/api/patients/${pid}/activity?limit=40`);
+  $('feed').innerHTML = activity.map(a => `<li class="k-${esc(a.kind)}"><span>${esc(a.message)}<br><span class="small">${esc(ago(a.created_at))}</span></span></li>`).join('') || '<li><span class="small">Nothing yet.</span></li>';
+}
+function openStream() {
+  if (stream || !token || typeof EventSource === 'undefined') return;
+  stream = new EventSource('/api/stream?token=' + encodeURIComponent(token));
+  stream.addEventListener('activity', async (e) => {
+    const a = JSON.parse(e.data);
+    if (a.patient_id !== pid) return;
+    await loadPatient();
+    $('feed').firstElementChild?.classList.add('fresh');
+  });
+}
+
+function renderMeds() {
+  $('medList').innerHTML = detail.medications.map(m => `<li><span class="grow"><b>${esc(m.name)}</b> ${esc(m.dose)}<br><span class="small">${esc(m.schedule_text)}</span></span>
+    ${m.days_left === null ? '' : `<span class="supply${m.days_left <= 5 ? ' low' : ''}">${m.supply} left · ~${m.days_left} day${m.days_left === 1 ? '' : 's'}</span>`}
+    <button type="button" class="ghost" data-med="${m.id}">Edit</button></li>`).join('') || '<li class="small">None yet.</li>';
+  $('medList').querySelectorAll('[data-med]').forEach(b => b.onclick = () => openMed(detail.medications.find(m => m.id === Number(b.dataset.med))));
+}
+function openMed(m) {
+  editingMed = m || null;
+  $('medTitle').textContent = m ? `Edit ${m.name}` : 'Add medication';
+  $('medName').value = m?.name || ''; $('medDose').value = m?.dose || ''; $('medInstr').value = m?.instructions || '';
+  $('medType').value = m?.schedule_type || 'fixed'; $('medTimes').value = (m?.times || []).join(', ');
+  $('medInt').value = m?.interval_hours || 24; $('medAnchor').value = m?.anchor_time || '08:00';
+  $('medSupply').value = m?.supply ?? ''; $('medErr').textContent = '';
+  $('medDelete').classList.toggle('hidden', !m);
+  syncType(); $('medDlg').showModal();
+}
+function syncType() { const f = $('medType').value === 'fixed'; $('timesWrap').classList.toggle('hidden', !f); $('intWrap').classList.toggle('hidden', f); }
+$('medType').onchange = syncType;
+$('addMedBtn').onclick = () => openMed();
+$('medCancel').onclick = () => $('medDlg').close();
+$('medDelete').onclick = async () => { await api(`/api/patients/${pid}/medications/${editingMed.id}`, { method: 'DELETE' }); $('medDlg').close(); loadPatient(); };
+$('medForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const body = { name: $('medName').value, dose: $('medDose').value, instructions: $('medInstr').value, schedule_type: $('medType').value,
+    times: $('medTimes').value.split(',').map(s => s.trim()).filter(Boolean).map(t => /^\d:\d\d$/.test(t) ? '0' + t : t),
+    interval_hours: Number($('medInt').value), anchor_time: $('medAnchor').value, supply: $('medSupply').value === '' ? null : Number($('medSupply').value) };
+  try {
+    await api(editingMed ? `/api/patients/${pid}/medications/${editingMed.id}` : `/api/patients/${pid}/medications`, { method: editingMed ? 'PUT' : 'POST', body });
+    $('medDlg').close(); loadPatient();
+  } catch (err) { $('medErr').textContent = err.message; }
+};
+
+function renderTeam() {
+  $('teamList').innerHTML = detail.team.map(t => `<li><span class="grow"><b>${esc(t.name)}</b>${t.id === me.user.id ? ' (you)' : ''}<br><span class="small">${esc(t.email)}</span></span>
+    ${t.on_duty ? '<span class="supply">On duty</span>' : ''}<span class="small">${t.role === 'lead' ? 'Team lead' : 'Caregiver'}</span></li>`).join('')
+    + detail.invites.map(i => `<li><span class="grow small">${esc(i.email)}</span><span class="small">Invited</span></li>`).join('');
+  $('inviteForm').classList.toggle('hidden', detail.your_role !== 'lead');
+}
+$('inviteForm').onsubmit = async (e) => {
+  e.preventDefault(); $('inviteErr').textContent = '';
+  try { const r = await api(`/api/patients/${pid}/team`, { method: 'POST', body: { email: $('inviteEmail').value } }); $('inviteEmail').value = ''; toast(r.added ? `${r.added.name} added.` : `Invite saved. They join when they make an account.`); loadPatient(); }
+  catch (err) { $('inviteErr').textContent = err.message; }
+};
+
+function renderAgents() {
+  $('agentList').innerHTML = me.agents.map(a => `<li><span class="grow"><b>${esc(a.client_name)}</b><br><span class="small">${a.scopes === 'read' ? 'Can only see' : 'Can see and record'} · ${a.last_used_at ? 'used ' + esc(ago(a.last_used_at)) : 'not used yet'}</span></span>
+    <button type="button" class="ghost" data-revoke="${esc(a.id)}">Disconnect</button></li>`).join('') || '<li class="small">None yet.</li>';
+  $('agentList').querySelectorAll('[data-revoke]').forEach(b => b.onclick = async () => { await api(`/api/agents/${b.dataset.revoke}`, { method: 'DELETE' }); me = await api('/api/me'); renderAgents(); });
+}
+$('copyCal').onclick = async () => { try { await navigator.clipboard.writeText($('calUrl').value); toast('Calendar link copied.'); } catch { $('calUrl').select(); } };
+
+const openPat = () => { $('patName').value = ''; $('patNotes').value = ''; $('patErr').textContent = ''; $('patDlg').showModal(); };
+$('newPatientBtn').onclick = openPat; $('firstPatientBtn').onclick = openPat;
+$('patCancel').onclick = () => $('patDlg').close();
+$('patForm').onsubmit = async (e) => {
+  e.preventDefault();
+  try { const r = await api('/api/patients', { method: 'POST', body: { name: $('patName').value, notes: $('patNotes').value } }); pid = r.patient.id; $('patDlg').close(); boot(); }
+  catch (err) { $('patErr').textContent = err.message; }
+};
+
+// Keep statuses (due → overdue) fresh even when nothing else changes.
+setInterval(() => { if (pid && !document.hidden && $('appView').offsetParent !== null && !document.querySelector('dialog[open]')) loadDay(); }, 60000);
+boot();
+}
+</script>
+</body>
+</html>

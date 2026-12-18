@@ -1,0 +1,6 @@
+server/data/
+node_modules/
+.DS_Store
+ios/build/
+xcuserdata/
+*.xcuserstate

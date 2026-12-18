@@ -1,0 +1,7 @@
+{
+  "name": "carelive",
+  "version": "0.1.0",
+  "description": "Lets your AI agent work with CareLive, your care team's shared medication record: check whether a dose was given and by whom, record doses you give, see who's on duty, and put the medication schedule on your calendar.",
+  "author": { "name": "CareLive" },
+  "keywords": ["caregiving", "medication", "health", "mcp"]
+}

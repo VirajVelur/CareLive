@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "carelive": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/bridge.mjs"],
+      "env": {
+        "CARELIVE_URL": "${CARELIVE_URL:-http://localhost:4100}",
+        "CARELIVE_CLIENT_NAME": "Claude Code"
+      }
+    }
+  }
+}

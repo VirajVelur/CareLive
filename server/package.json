@@ -1,0 +1,13 @@
+{
+  "name": "carelive-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CareLive web server: shared medication record for a care team, with an MCP endpoint for AI agents.",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node seed.js",
+    "test": "node --test"
+  }
+}
