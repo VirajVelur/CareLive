@@ -4,15 +4,15 @@ import Foundation
 
 struct User: Codable, Identifiable, Hashable { let id: Int; let name: String; let email: String }
 
-struct PatientSummary: Codable, Identifiable, Hashable { let id: Int; let name: String; let notes: String?; let role: String?; var doctorName: String? = nil; var doctorPhone: String? = nil; var careNotes: String? = nil }
+struct PatientSummary: Codable, Identifiable, Hashable { let id: Int; let name: String; let notes: String?; let role: String?; var doctorName: String? = nil; var doctorPhone: String? = nil; var careNotes: String? = nil; var diagnoses: [Diagnosis]? = nil }
 
 struct Agent: Codable, Identifiable { let id: String; let clientName: String; let scopes: String; let createdAt: String; let lastUsedAt: String? }
 
-struct Me: Codable { let user: User; let patients: [PatientSummary]; let agents: [Agent]; let calendarUrl: String }
+struct Me: Codable { let user: User; let patients: [PatientSummary]; let agents: [Agent]; let calendarUrl: String; var teamCalendarUrl: String? = nil }
 
 struct AuthResponse: Codable { let token: String; let user: User }
 
-struct Shift: Codable, Identifiable { let shiftId: Int; let user: User; let startAt: String; let endAt: String; var id: Int { shiftId } }
+struct Shift: Codable, Identifiable { let shiftId: Int; let user: User; let startAt: String; let endAt: String; var startLocal: String? = nil; var endLocal: String? = nil; var id: Int { shiftId } }
 
 struct TeamMember: Codable, Identifiable { let id: Int; let name: String; let email: String; let role: String; let onDuty: Bool }
 
@@ -40,6 +40,7 @@ struct PatientDetail: Codable {
     let onDuty: [Shift]
     let medications: [Medication]
     let nextAppointment: Appointment?
+    var upcomingShifts: [Shift]? = nil
 }
 
 struct Appointment: Codable, Identifiable, Hashable {
@@ -85,6 +86,7 @@ struct Dose: Codable, Identifiable, Hashable {
     let recordedBy: User?
     let via: String?
     let notes: String?
+    var onDuty: [DutyPerson]? = nil
     var id: String { "\(medicationId)-\(scheduledFor)" }
 }
 

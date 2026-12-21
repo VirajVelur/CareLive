@@ -12,6 +12,7 @@ struct HealthView: View {
     @State private var editingAppt: Appointment?
     @State private var addingAppt = false
     @State private var editingCare = false
+    @State private var editingDx = false
     @State private var error: String?
 
     private var recentEmergency: Symptom? {
@@ -36,7 +37,7 @@ struct HealthView: View {
                 if let error { Text(error).foregroundStyle(Color.warn) }
 
                 Section {
-                    Button { logging = true } label: { Label("Log a symptom", systemImage: "stethoscope").font(.headline) }
+                    Button { logging = true } label: { Label("Log symptoms", systemImage: "stethoscope").font(.headline) }
                     ForEach(symptoms.prefix(15)) { s in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(alignment: .firstTextBaseline) {
@@ -62,6 +63,7 @@ struct HealthView: View {
                 }
 
                 if let p = detail?.patient {
+                    DiagnosisSection(patientId: patientId, diagnoses: p.diagnoses ?? []) { editingDx = true }
                     Section {
                         LabeledContent("Doctor", value: p.doctorName.isNilOrEmpty ? "Not set" : p.doctorName!)
                         if let phone = p.doctorPhone, !phone.isEmpty, let url = URL(string: "tel:" + phone.filter { "0123456789+".contains($0) }) {
@@ -76,7 +78,8 @@ struct HealthView: View {
             .task(id: patientId) { await load() }
             .task(id: patientId) { for await _ in api.liveUpdates() { await load() } }
             .refreshable { await load() }
-            .sheet(isPresented: $logging, onDismiss: { Task { await load() } }) { SymptomSheet(patientId: patientId) }
+            .sheet(isPresented: $logging, onDismiss: { Task { await load() } }) { SymptomChecklistSheet(patientId: patientId) }
+            .sheet(isPresented: $editingDx, onDismiss: { Task { await load() } }) { DiagnosisForm(patientId: patientId, current: detail?.patient.diagnoses ?? []) }
             .sheet(item: $editingAppt, onDismiss: { Task { await load() } }) { a in AppointmentForm(patientId: patientId, team: detail?.team ?? [], existing: a) }
             .sheet(isPresented: $addingAppt, onDismiss: { Task { await load() } }) { AppointmentForm(patientId: patientId, team: detail?.team ?? [], existing: nil) }
             .sheet(isPresented: $editingCare, onDismiss: { Task { await load() } }) { if let p = detail?.patient { CareDetailsForm(patientId: patientId, patient: p) } }
@@ -121,69 +124,6 @@ struct ApptRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-struct SymptomSheet: View {
-    let patientId: Int
-    @Environment(CareAPI.self) private var api
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @State private var symptom = ""
-    @State private var severity = "mild"
-    @State private var notes = ""
-    @State private var result: Escalation?
-    @State private var error: String?
-    @State private var busy = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let r = result {
-                    Section {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(Level.title(r.level)).font(.title2.weight(.heavy))
-                            Text(r.why)
-                            Text(r.advice).font(.headline)
-                            Text(r.disclaimer + " The team can see this now.").font(.footnote).opacity(0.85)
-                        }
-                        .foregroundStyle(r.level == "emergency" ? .white : r.level == "call_doctor" ? Color.pillInk : Color.emeraldInk)
-                        .listRowBackground(r.level == "emergency" ? Color.warn : r.level == "call_doctor" ? Color.pill : Color.emerald.opacity(0.15))
-                        if r.level == "emergency" {
-                            Button { openURL(URL(string: "tel:911")!) } label: { Label("Call 911", systemImage: "phone.fill").font(.headline) }
-                        }
-                    }
-                } else {
-                    Section {
-                        Text("If someone can't breathe, has chest pain, collapses or shows signs of a stroke, call 911 now. Don't wait to log it.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Section("What did you notice?") {
-                        TextField("More confused than usual", text: $symptom)
-                        Picker("How bad?", selection: $severity) {
-                            Text("Mild").tag("mild"); Text("Moderate").tag("moderate"); Text("Severe").tag("severe")
-                        }.pickerStyle(.segmented)
-                        TextField("Details: when it started, temperature…", text: $notes, axis: .vertical).lineLimit(2...5)
-                    }
-                    if let error { Section { Text(error).foregroundStyle(Color.warn) } }
-                }
-            }
-            .navigationTitle("Log a symptom").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if result == nil {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Log it") { Task { await save() } }.bold().disabled(symptom.isEmpty || busy) }
-                } else {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.bold() }
-                }
-            }
-        }
-    }
-
-    private func save() async {
-        busy = true; defer { busy = false }
-        do { result = try await api.logSymptom(patientId, symptom: symptom, severity: severity, notes: notes) }
-        catch { self.error = error.localizedDescription }
     }
 }
 

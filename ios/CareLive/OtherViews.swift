@@ -169,6 +169,7 @@ struct TeamView: View {
                         }
                         ForEach(d.invites, id: \.email) { i in HStack { Text(i.email); Spacer(); Text("Invited").foregroundStyle(.secondary) }.font(.subheadline) }
                     }
+                    ShiftsSection(patientId: patientId, detail: d) { detail = try? await api.patient(patientId) }
                     if d.yourRole == "lead" {
                         Section {
                             TextField("Their email", text: $email).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -202,6 +203,8 @@ struct NewPatientView: View {
     @State private var name = ""
     @State private var notes = ""
     @State private var error: String?
+    @State private var catalog: [Condition] = []
+    @State private var dx = DiagnosisDraft()
 
     var body: some View {
         NavigationStack {
@@ -210,15 +213,20 @@ struct NewPatientView: View {
                     TextField("Their name", text: $name)
                     TextField("Notes for the team (optional)", text: $notes, axis: .vertical)
                 } footer: { Text(first ? "Start a care team, then add medications and invite the other caregivers. If someone already started one, ask them to add your email." : "") }
+                if !catalog.isEmpty {
+                    Section { Text("Diagnosis (optional)").font(.headline) }
+                    DiagnosisEditor(catalog: catalog, draft: $dx)
+                }
                 if let error { Text(error).foregroundStyle(Color.warn) }
             }
+            .task { catalog = (try? await api.conditions()) ?? [] }
             .navigationTitle("Who are you caring for?").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !first { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
                 if first { ToolbarItem(placement: .cancellationAction) { Button("Sign out") { Task { await api.signOut() } } } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") { Task {
-                        do { let d = try await api.createPatient(name: name, notes: notes); selected = d.patient.id; try await api.refreshMe(); if !first { dismiss() } }
+                        do { let d = try await api.createPatient(name: name, notes: notes, diagnoses: dx.payload(catalog)); selected = d.patient.id; try await api.refreshMe(); if !first { dismiss() } }
                         catch { self.error = error.localizedDescription }
                     } }.bold().disabled(name.isEmpty)
                 }

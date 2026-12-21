@@ -141,6 +141,32 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .seg label:has(input:checked){border-color:var(--ink);background:var(--ink);color:var(--bg)}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:15px}
 .kv dt{color:var(--mute)}.kv dd{margin:0}
+/* diagnoses */
+.dx{display:grid;gap:8px}
+.dx-item{border:2px solid var(--hair);border-radius:12px;padding:10px 12px;display:grid;gap:10px}
+.dx-item:has(> .dx-head input:checked){border-color:var(--ink)}
+.dx-head{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;cursor:pointer}
+.dx-head input,.chk-head input{width:22px;min-height:22px;flex:none;accent-color:var(--em)}
+.dx-more{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.dxinfo{font-size:14px;border-left:4px solid var(--em);padding:4px 10px;margin:6px 0}
+/* symptom checklist */
+.chk{display:grid;gap:6px;max-height:min(52vh,460px);overflow:auto;padding-right:4px}
+.chk h3{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:10px 0 2px}
+.chk h3.red{color:var(--warn)}
+.chk-item{border:2px solid var(--hair);border-radius:12px;padding:8px 12px;display:grid;gap:8px}
+.chk-item.em{border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+.chk-item:has(> .chk-head input:checked){border-color:var(--ink);border-width:3px}
+.chk-item.em:has(> .chk-head input:checked){border-color:var(--warn);background:var(--warnbg)}
+.chk-head{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;cursor:pointer}
+.chk-head .lvl{margin-left:auto}
+.chk-more{display:grid;gap:8px}
+.chk-more .seg label{min-height:38px;flex-basis:70px}
+.call911{background:var(--warn);color:#fff;border-radius:12px;padding:12px 14px;font-weight:800;font-size:17px}
+.call911 a{color:#fff}
+.entries{list-style:none;padding:0;margin:4px 0 0;display:grid;gap:4px;font-size:14px}
+.entries li{display:flex;gap:8px;align-items:baseline}
+/* shifts */
+.shift-off{font-size:13px;font-weight:600;color:var(--warn)}
 @media (max-width:860px){main{grid-template-columns:minmax(0,1fr)}main>aside{border-left:0;border-top:3px solid var(--line)}.auth{grid-template-columns:minmax(0,1fr)}.auth .brand{min-height:auto}}
 @media (max-width:480px){.timeline::before{left:52px}.dose{grid-template-columns:44px 20px minmax(0,1fr);gap:0 6px}.dose time{font-size:15px}}
 </style>
@@ -253,11 +279,14 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
         <div><h2>Care team</h2><ul class="list" id="teamList"></ul>
           <form id="inviteForm" class="row" style="margin-top:10px"><label>Add by email<input id="inviteEmail" type="email" autocomplete="off"></label><button type="submit">Add</button></form>
           <p class="err" id="inviteErr"></p></div>
+        <div><h2>Shifts this week</h2><p class="small" style="margin-top:-6px">Whoever is on shift gets that shift's doses on their calendar.</p>
+          <ul class="list" id="shiftList"></ul><button type="button" id="planShiftBtn" style="margin-top:10px">Plan a shift</button></div>
       </div>
       <div class="pane" data-pane="connect">
-        <div><h2>Your calendar</h2><p class="small">Subscribe to keep every dose and appointment, with reminders, in Google or Apple Calendar.</p>
+        <div><h2>Your calendar</h2><p class="small">Subscribe in Google or Apple Calendar. It holds the doses due on <b>your</b> shifts (and any dose nobody is on duty for), plus appointments, with reminders. When shifts change hands, the doses move by themselves.</p>
           <div class="copy"><input id="calUrl" readonly aria-label="Calendar link"><button type="button" id="copyCal">Copy</button></div>
-          <p class="small" style="margin-top:8px"><a id="webcalLink" href="#">Open in Apple Calendar</a> · Google: Other calendars → From URL.</p></div>
+          <p class="small" style="margin-top:8px"><a id="webcalLink" href="#">Open in Apple Calendar</a> · Google: Other calendars → From URL.</p>
+          <p class="small">Want every dose for the whole team? <a id="teamCalLink" href="#">Team calendar link</a></p></div>
         <div><h2>Connected AI agents</h2><ul class="list" id="agentList"></ul>
           <p class="small"><b>Claude Code:</b> install the CareLive plugin and ask it to sign in; approve its code at <a href="/connect">/connect</a>.<br><b>Claude Duet and other cloud agents:</b> add a custom connector with the address <code id="mcpUrl"></code>; you'll be asked to approve it here.</p></div>
       </div>
@@ -292,22 +321,21 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
   <h2>Add a person you care for</h2>
   <label>Name<input id="patName" required></label>
   <label>Notes for the team (optional)<textarea id="patNotes" rows="3"></textarea></label>
+  <details><summary style="font-weight:600;cursor:pointer">Diagnosis (optional)</summary>
+    <p class="small" style="margin:6px 0">Adding a diagnosis gives the team a symptom checklist and guidance made for it.</p>
+    <div class="dx" id="patDx"></div></details>
   <p class="err" id="patErr" role="alert"></p>
   <div class="acts"><button type="button" id="patCancel">Cancel</button><button class="primary" type="submit">Create care team</button></div>
 </form></dialog>
 
 <dialog id="symDlg"><form method="dialog" id="symForm">
   <h2>Log a symptom</h2>
-  <div id="symAsk" style="display:grid;gap:14px">
-    <label>What did you notice?<input id="symText" maxlength="200" placeholder="More confused than usual" required></label>
-    <div><span style="font-weight:600;font-size:14px">How bad?</span><div class="seg" style="margin-top:4px">
-      <label><input type="radio" name="sev" id="sevMild" value="mild" checked>Mild</label>
-      <label><input type="radio" name="sev" id="sevMod" value="moderate">Moderate</label>
-      <label><input type="radio" name="sev" id="sevSev" value="severe">Severe</label></div></div>
-    <label>Details (optional)<textarea id="symNotes" rows="3" maxlength="1000" placeholder="When it started, temperature, what helped…"></textarea></label>
+  <div id="symAsk" style="display:grid;gap:10px">
+    <p class="small" style="margin:0" id="symFor">Tick everything you noticed. Then say how bad each one is.</p>
+    <div class="call911 hidden" id="sym911" role="alert">Call 911 now, then log it. <a href="tel:911">Call 911</a></div>
+    <div class="chk" id="symChk"></div>
   </div>
   <div id="symResult" class="hidden"></div>
-  <p class="small" style="margin:0">If someone can't breathe, has chest pain, collapses or shows signs of a stroke, call 911 now. Don't wait to log it.</p>
   <p class="err" id="symErr" role="alert"></p>
   <div class="acts"><button type="button" id="symCancel">Cancel</button><button class="primary" type="submit" id="symGo">Log it</button></div>
 </form></dialog>
@@ -327,6 +355,7 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
   <h2>Care details</h2>
   <div class="row"><label>Doctor<input id="careDoc" maxlength="100"></label><label>Doctor's phone<input id="carePhone" maxlength="40" type="tel"></label></div>
   <label>Important notes (allergies, mobility…)<textarea id="careNotes" rows="4" maxlength="2000"></textarea></label>
+  <div><span style="font-weight:600;font-size:14px">Diagnosis (optional)</span><div class="dx" id="careDx" style="margin-top:6px"></div></div>
   <p class="err" id="careErr" role="alert"></p>
   <div class="acts"><button type="button" id="careCancel">Cancel</button><button class="primary" type="submit">Save</button></div>
 </form></dialog>
@@ -339,10 +368,16 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 </form></dialog>
 
 <dialog id="dutyDlg"><form method="dialog" id="dutyForm">
-  <h2>Start my shift</h2>
+  <h2 id="dutyTitle">Take a shift</h2>
+  <p class="small" style="margin:0">The doses due during your shift go on your calendar, with reminders. If you give the shift up, they move back.</p>
+  <label id="dutyWhoWrap" class="hidden">Who<select id="dutyWho"></select></label>
+  <div><span style="font-weight:600;font-size:14px">When</span><div class="seg" style="margin-top:4px">
+    <label><input type="radio" name="dwhen" value="now" checked>Starting now</label>
+    <label><input type="radio" name="dwhen" value="later">Later</label></div></div>
+  <div class="row hidden" id="dutyLater"><label>Date<input type="date" id="dutyDate"></label><label>Start time<input type="time" id="dutyStart" value="20:00"></label></div>
   <label>For how many hours?<input type="number" id="dutyHours" min="0.25" max="72" step="0.25" value="8"></label>
   <p class="err" id="dutyErr"></p>
-  <div class="acts"><button type="button" id="dutyCancel">Cancel</button><button class="primary" type="submit">I'm on duty</button></div>
+  <div class="acts"><button type="button" id="dutyCancel">Cancel</button><button class="primary" type="submit" id="dutyGo">Take the shift</button></div>
 </form></dialog>
 
 <script>
@@ -465,6 +500,7 @@ async function boot() {
   $('meName').textContent = me.user.name;
   $('calUrl').value = me.calendar_url;
   $('webcalLink').href = me.calendar_url.replace(/^https?:/, 'webcal:');
+  $('teamCalLink').href = me.team_calendar_url.replace(/^https?:/, 'webcal:');
   $('mcpUrl').textContent = location.origin + '/mcp';
   renderAgents();
   if (!me.patients.some(p => p.id === pid)) pid = me.patients[0]?.id ?? null;
@@ -480,8 +516,8 @@ $('patientSel').onchange = () => { pid = Number($('patientSel').value); store.se
 async function loadPatient() {
   store.set('carelive.patient', pid);
   detail = await api(`/api/patients/${pid}`);
-  renderDuty(); renderMeds(); renderTeam(); renderCare();
-  await Promise.all([loadDay(), loadFeed(), loadHealth()]);
+  renderDuty(); renderMeds(); renderTeam(); renderCare(); renderShifts();
+  await Promise.all([loadDay(), loadFeed(), loadHealth(), loadDxInfo()]);
 }
 
 function renderDuty() {
@@ -490,12 +526,16 @@ function renderDuty() {
   const who = d.length ? d.map(s => `<b>${esc(s.user.id === me.user.id ? 'You are' : s.user.name + ' is')} on duty</b> <span>until ${esc(fmtTime(s.end_at))}</span>`).join(' · ') : '<b>Nobody is on duty right now</b>';
   $('dutyBar').innerHTML = `<span style="flex:1">${who}</span>` + (mine ? '<button type="button" id="endDuty">End my shift</button>' : '<button type="button" id="startDuty">Start my shift</button>');
   if (mine) $('endDuty').onclick = async () => { await api(`/api/patients/${pid}/duty`, { method: 'DELETE' }); loadPatient(); };
-  else $('startDuty').onclick = () => { $('dutyErr').textContent = ''; $('dutyDlg').showModal(); };
+  else $('startDuty').onclick = () => openDuty(false);
 }
 $('dutyCancel').onclick = () => $('dutyDlg').close();
 $('dutyForm').onsubmit = async (e) => {
   e.preventDefault();
-  try { await api(`/api/patients/${pid}/duty`, { method: 'POST', body: { hours: Number($('dutyHours').value) } }); $('dutyDlg').close(); loadPatient(); }
+  const later = document.querySelector('input[name=dwhen]:checked').value === 'later';
+  const body = { hours: Number($('dutyHours').value) };
+  if (later) { const [y, m, d] = $('dutyDate').value.split('-').map(Number); const [h, mi] = $('dutyStart').value.split(':').map(Number); body.start_at = new Date(y, m - 1, d, h, mi).toISOString(); }
+  if ($('dutyWho').value && Number($('dutyWho').value) !== me.user.id) body.for_user_id = Number($('dutyWho').value);
+  try { await api(`/api/patients/${pid}/duty`, { method: 'POST', body }); $('dutyDlg').close(); toast(later ? 'Shift planned. Its doses are on the calendar now.' : 'You are on duty.'); loadPatient(); }
   catch (err) { $('dutyErr').textContent = err.message; }
 };
 
@@ -516,7 +556,7 @@ async function loadDay() {
       : `<div class="acts"><button type="button" class="${d.status === 'upcoming' ? '' : 'primary'}" data-give="${i}">Give now</button></div>`;
     return `<li class="dose s-${d.status}"><time datetime="${esc(d.scheduled_for)}">${esc(fmtTime(d.scheduled_for).replace(/\s?[AP]M$/i, ''))}<span class="small" style="display:block;font-weight:400">${esc((fmtTime(d.scheduled_for).match(/[AP]M$/i) || [''])[0])}</span></time><span class="dot" aria-hidden="true"></span>
       <div class="card"><div class="top"><span class="name">${esc(d.medication)}</span><span class="small">${esc(d.dose)}</span><span class="tag">${label[d.status]}</span></div>
-      ${d.instructions ? `<div class="small">${esc(d.instructions)}</div>` : ''}${d.note ? `<div class="note">${esc(d.note)}</div>` : ''}${by}${acts}</div></li>`;
+      ${d.instructions ? `<div class="small">${esc(d.instructions)}</div>` : ''}${d.status !== 'given' ? (d.on_duty?.length ? `<div class="small">On duty: ${esc(d.on_duty.map(x => x.id === me.user.id ? 'you' : x.name).join(', '))}</div>` : '<div class="shift-off">Nobody is on duty for this dose</div>') : ''}${d.note ? `<div class="note">${esc(d.note)}</div>` : ''}${by}${acts}</div></li>`;
   }).join('');
   $('timeline').querySelectorAll('[data-give]').forEach(b => b.onclick = () => openGive(doses[b.dataset.give]));
   $('timeline').querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => { await api(`/api/doses/${b.dataset.undo}`, { method: 'DELETE' }); toast('Dose record removed.'); loadPatient(); });
@@ -614,14 +654,73 @@ function renderAgents() {
 }
 $('copyCal').onclick = async () => { try { await navigator.clipboard.writeText($('calUrl').value); toast('Calendar link copied.'); } catch { $('calUrl').select(); } };
 
-const openPat = () => { $('patName').value = ''; $('patNotes').value = ''; $('patErr').textContent = ''; $('patDlg').showModal(); };
+const openPat = async () => { $('patName').value = ''; $('patNotes').value = ''; $('patErr').textContent = ''; await renderDx($('patDx'), []); $('patDlg').showModal(); };
 $('newPatientBtn').onclick = openPat; $('firstPatientBtn').onclick = openPat;
 $('patCancel').onclick = () => $('patDlg').close();
 $('patForm').onsubmit = async (e) => {
   e.preventDefault();
-  try { const r = await api('/api/patients', { method: 'POST', body: { name: $('patName').value, notes: $('patNotes').value } }); pid = r.patient.id; $('patDlg').close(); boot(); }
+  try { const r = await api('/api/patients', { method: 'POST', body: { name: $('patName').value, notes: $('patNotes').value, diagnoses: readDx($('patDx')) } }); pid = r.patient.id; $('patDlg').close(); boot(); }
   catch (err) { $('patErr').textContent = err.message; }
 };
+
+// ---------- diagnoses ----------
+let conditions = null;
+async function renderDx(box, current) {
+  conditions ??= (await api('/api/conditions')).conditions;
+  const cur = (k) => current.find(d => d.condition === k);
+  const other = current.filter(d => d.condition === 'other').map(d => d.name).join(', ');
+  box.innerHTML = conditions.map(c => {
+    const v = cur(c.key) || {};
+    const fields = c.details.map(f => f.options
+      ? `<label>${esc(f.label)}<select data-f="${f.key}"><option value="">Not sure</option>${f.options.map(o => `<option${v[f.key] === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`
+      : `<label>${esc(f.label)}<input data-f="${f.key}" ${f.type === 'year' ? `type="number" min="1900" max="${new Date().getFullYear()}" placeholder="2021"` : `maxlength="80" placeholder="${esc(f.placeholder || '')}"`} value="${esc(v[f.key] ?? '')}"></label>`).join('');
+    return `<div class="dx-item" data-c="${c.key}"><label class="dx-head"><input type="checkbox"${cur(c.key) ? ' checked' : ''}>${esc(c.name)}</label><div class="dx-more${cur(c.key) ? '' : ' hidden'}">${fields}</div></div>`;
+  }).join('') + `<label>Other diagnoses (comma separated)<input data-other maxlength="200" value="${esc(other)}" placeholder="Arthritis, kidney disease…"></label>`;
+  box.querySelectorAll('.dx-head input').forEach(i => i.onchange = () => i.closest('.dx-item').querySelector('.dx-more').classList.toggle('hidden', !i.checked));
+}
+function readDx(box) {
+  const out = [...box.querySelectorAll('.dx-item')].filter(el => el.querySelector('.dx-head input').checked).map(el => {
+    const d = { condition: el.dataset.c };
+    el.querySelectorAll('[data-f]').forEach(f => { if (f.value.trim()) d[f.dataset.f] = f.type === 'number' ? Number(f.value) : f.value.trim(); });
+    return d;
+  });
+  for (const n of (box.querySelector('[data-other]').value || '').split(',').map(x => x.trim()).filter(Boolean)) out.push({ condition: 'other', name: n });
+  return out;
+}
+async function loadDxInfo() {
+  if (!detail.patient.diagnoses?.some(d => d.condition !== 'other')) return;
+  try {
+    const { conditions: info } = await api(`/api/patients/${pid}/condition-info`);
+    const html = info.filter(i => i.medlineplus).map(i => `<div class="dxinfo"><a href="${esc(i.medlineplus.url)}" target="_blank" rel="noopener">${esc(i.medlineplus.title)}</a> <span class="small">from MedlinePlus (U.S. National Library of Medicine), kept up to date by NIH</span></div>`).join('');
+    if ($('dxInfo')) $('dxInfo').innerHTML = html;
+  } catch {}
+}
+
+// ---------- shifts ----------
+function renderShifts() {
+  const list = detail.upcoming_shifts || [];
+  const lead = detail.your_role === 'lead';
+  $('shiftList').innerHTML = list.map(s => `<li><span class="grow"><b>${esc(s.user.id === me.user.id ? 'You' : s.user.name)}</b><br><span class="small">${esc(s.start_local)} to ${esc(s.end_local)}</span></span>
+    ${new Date(s.start_at) <= new Date() ? '<span class="supply">Now</span>' : ''}${s.user.id === me.user.id || lead ? `<button type="button" class="ghost" data-drop="${s.shift_id}">${s.user.id === me.user.id ? 'Give up' : 'Remove'}</button>` : ''}</li>`).join('')
+    || '<li class="small">No shifts planned. Doses with nobody on duty show on everyone\'s calendar.</li>';
+  $('shiftList').querySelectorAll('[data-drop]').forEach(b => b.onclick = async () => {
+    const r = await api(`/api/patients/${pid}/shifts/${b.dataset.drop}`, { method: 'DELETE' });
+    toast('Shift removed. The calendars update on their next refresh.'); loadPatient();
+  });
+}
+function openDuty(plan) {
+  $('dutyErr').textContent = '';
+  document.querySelector(`input[name=dwhen][value=${plan ? 'later' : 'now'}]`).checked = true;
+  $('dutyLater').classList.toggle('hidden', !plan);
+  const t = new Date(); t.setDate(t.getDate() + 1); $('dutyDate').value = ymd(t);
+  const lead = detail.your_role === 'lead';
+  $('dutyWhoWrap').classList.toggle('hidden', !lead);
+  $('dutyWho').innerHTML = detail.team.map(m => `<option value="${m.id}"${m.id === me.user.id ? ' selected' : ''}>${esc(m.id === me.user.id ? 'Me' : m.name)}</option>`).join('');
+  $('dutyTitle').textContent = plan ? 'Plan a shift' : 'Take a shift';
+  $('dutyDlg').showModal();
+}
+document.querySelectorAll('input[name=dwhen]').forEach(r => r.onchange = () => $('dutyLater').classList.toggle('hidden', r.value !== 'later' || !r.checked));
+$('planShiftBtn').onclick = () => openDuty(true);
 
 // ---------- side tabs ----------
 let tab = store.get('carelive.tab') || 'activity';
@@ -657,25 +756,60 @@ async function loadHealth() {
 
 function renderCare() {
   const p = detail.patient;
-  $('careKv').innerHTML = `<dt>Doctor</dt><dd>${esc(p.doctor_name || 'Not set')}${p.doctor_phone ? ` · <a href="tel:${esc(p.doctor_phone)}">${esc(p.doctor_phone)}</a>` : ''}</dd><dt>Notes</dt><dd>${esc(p.care_notes || p.notes || 'None')}</dd>`;
+  $('careKv').innerHTML = `<dt>Diagnosis</dt><dd>${p.diagnoses?.length ? p.diagnoses.map(d => esc(d.summary)).join('<br>') : 'Not set'}<div id="dxInfo"></div></dd><dt>Doctor</dt><dd>${esc(p.doctor_name || 'Not set')}${p.doctor_phone ? ` · <a href="tel:${esc(p.doctor_phone)}">${esc(p.doctor_phone)}</a>` : ''}</dd><dt>Notes</dt><dd>${esc(p.care_notes || p.notes || 'None')}</dd>`;
 }
-$('editCareBtn').onclick = () => { const p = detail.patient; $('careDoc').value = p.doctor_name || ''; $('carePhone').value = p.doctor_phone || ''; $('careNotes').value = p.care_notes || ''; $('careErr').textContent = ''; $('careDlg').showModal(); };
+$('editCareBtn').onclick = async () => { const p = detail.patient; await renderDx($('careDx'), p.diagnoses || []); $('careDoc').value = p.doctor_name || ''; $('carePhone').value = p.doctor_phone || ''; $('careNotes').value = p.care_notes || ''; $('careErr').textContent = ''; $('careDlg').showModal(); };
 $('careCancel').onclick = () => $('careDlg').close();
-$('careForm').onsubmit = async (e) => { e.preventDefault(); try { await api(`/api/patients/${pid}`, { method: 'PUT', body: { doctor_name: $('careDoc').value, doctor_phone: $('carePhone').value, care_notes: $('careNotes').value } }); $('careDlg').close(); loadPatient(); } catch (err) { $('careErr').textContent = err.message; } };
+$('careForm').onsubmit = async (e) => { e.preventDefault(); try { await api(`/api/patients/${pid}`, { method: 'PUT', body: { doctor_name: $('careDoc').value, doctor_phone: $('carePhone').value, care_notes: $('careNotes').value, diagnoses: readDx($('careDx')) } }); $('careDlg').close(); loadPatient(); } catch (err) { $('careErr').textContent = err.message; } };
 
-let symDone = false;
-$('logSymBtn').onclick = () => { symDone = false; $('symText').value = ''; $('symNotes').value = ''; $('sevMild').checked = true; $('symAsk').classList.remove('hidden'); $('symResult').classList.add('hidden'); $('symGo').textContent = 'Log it'; $('symCancel').classList.remove('hidden'); $('symErr').textContent = ''; $('symDlg').showModal(); };
+// ---------- symptom checklist ----------
+let symDone = false, symOpts = null;
+const SEV = (id) => `<div class="seg" role="radiogroup" aria-label="How bad">${['mild', 'moderate', 'severe'].map(v => `<label><input type="radio" name="sev-${id}" value="${v}">${v[0].toUpperCase() + v.slice(1)}</label>`).join('')}</div>`;
+function symItem(s) {
+  const em = s.level === 'emergency';
+  return `<div class="chk-item${em ? ' em' : ''}" data-code="${esc(s.id)}" data-level="${s.level}"><label class="chk-head"><input type="checkbox">${esc(s.label)}${em ? '<span class="lvl lvl-emergency">911</span>' : ''}</label>
+    <div class="chk-more hidden">${em ? '' : SEV(s.id)}<input data-notes maxlength="1000" placeholder="Details (optional): when it started, temperature…"></div></div>`;
+}
+$('logSymBtn').onclick = async () => {
+  symDone = false; $('symErr').textContent = ''; $('symAsk').classList.remove('hidden'); $('symResult').classList.add('hidden');
+  $('symGo').textContent = 'Log it'; $('symCancel').classList.remove('hidden'); $('sym911').classList.add('hidden');
+  symOpts = await api(`/api/patients/${pid}/symptom-options`);
+  $('symFor').textContent = symOpts.diagnoses.length ? `Checklist for ${detail.patient.name}: ${symOpts.diagnoses.map(d => d.name).join(', ')}. Tick everything you noticed.` : 'Tick everything you noticed, then say how bad each one is. Add a diagnosis in Care details for a checklist made for it.';
+  const groups = [...new Set(symOpts.symptoms.map(s => s.group))];
+  $('symChk').innerHTML = groups.map(g => `<h3${g === 'Call 911 for these' || symOpts.symptoms.find(s => s.group === g).level === 'emergency' && g !== 'Common' ? ' class="red"' : ''}>${esc(g)}</h3>${symOpts.symptoms.filter(s => s.group === g).map(symItem).join('')}`).join('')
+    + `<h3>Something else</h3><div class="chk-item" data-code="other"><label class="chk-head"><input type="checkbox">Other</label>
+       <div class="chk-more hidden"><div class="call911" style="font-size:15px">${esc(symOpts.other_notice)}</div><input data-other maxlength="200" placeholder="What did you notice?">${SEV('other')}<input data-notes maxlength="1000" placeholder="Details (optional)"></div></div>`;
+  $('symChk').querySelectorAll('.chk-head input').forEach(i => i.onchange = () => {
+    i.closest('.chk-item').querySelector('.chk-more').classList.toggle('hidden', !i.checked);
+    $('sym911').classList.toggle('hidden', !$('symChk').querySelector('.chk-item[data-level=emergency] .chk-head input:checked'));
+  });
+  $('symDlg').showModal();
+};
 $('symCancel').onclick = () => $('symDlg').close();
 $('symForm').onsubmit = async (e) => {
   e.preventDefault();
   if (symDone) { $('symDlg').close(); return; }
+  $('symErr').textContent = '';
+  const picked = [...$('symChk').querySelectorAll('.chk-item')].filter(el => el.querySelector('.chk-head input').checked);
+  if (!picked.length) { $('symErr').textContent = 'Tick at least one thing you noticed.'; return; }
+  const entries = [];
+  for (const el of picked) {
+    const code = el.dataset.code, em = el.dataset.level === 'emergency';
+    const sev = em ? 'severe' : el.querySelector('input[type=radio]:checked')?.value;
+    const name = code === 'other' ? el.querySelector('[data-other]').value.trim() : el.querySelector('.chk-head').textContent.replace(/911$/, '').trim();
+    if (code === 'other' && !name) { $('symErr').textContent = 'Say what the other symptom is.'; return; }
+    if (!sev) { $('symErr').textContent = `Say how bad "${name}" is.`; return; }
+    entries.push({ code, ...(code === 'other' ? { symptom: name } : {}), severity: sev, notes: el.querySelector('[data-notes]').value });
+  }
   try {
-    const sev = document.querySelector('input[name=sev]:checked').value;
-    const r = await api(`/api/patients/${pid}/symptoms`, { method: 'POST', body: { symptom: $('symText').value, severity: sev, notes: $('symNotes').value } });
+    const r = await api(`/api/patients/${pid}/symptoms`, { method: 'POST', body: { entries } });
     symDone = true;
     $('symAsk').classList.add('hidden'); $('symCancel').classList.add('hidden');
     $('symResult').className = `advice lvl-${r.level}`;
-    $('symResult').innerHTML = `<b>${LEVEL[r.level]}</b><span>${esc(r.why)}</span><span>${esc(r.advice)}</span><span class="small" style="color:inherit;opacity:.85">${esc(r.disclaimer)} The team can see this now.</span>`;
+    const others = r.entries.length > 1 ? `<ul class="entries">${r.entries.map(x => `<li><span class="lvl lvl-${esc(x.level)}">${LEVEL[x.level]}</span><span><b>${esc(x.symptom)}</b>: ${esc(x.advice)}</span></li>`).join('')}</ul>` : '';
+    $('symResult').innerHTML = `<b>${LEVEL[r.level]}</b><span>${esc(r.why)}</span><span>${esc(r.advice)}</span>${others}
+      ${r.source ? `<span class="small" style="color:inherit">Guidance based on <a href="${esc(r.source.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(r.source.name)}</a>.</span>` : ''}
+      <span class="small" style="color:inherit;opacity:.85">${esc(r.disclaimer)} The team can see this now.</span>`;
     $('symGo').textContent = 'Done';
     loadPatient();
   } catch (err) { $('symErr').textContent = err.message; }

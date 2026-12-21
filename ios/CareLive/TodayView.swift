@@ -53,7 +53,7 @@ struct TodayView: View {
             .task(id: patientId) { for await _ in api.liveUpdates() { await load() } }
             .task { while !Task.isCancelled { try? await Task.sleep(for: .seconds(60)); await load() } }   // due → overdue
             .sheet(item: $giving) { d in GiveSheet(patientId: patientId, dose: d) { msg in toast = msg; Task { await load() } } }
-            .sheet(isPresented: $showShift) { ShiftSheet(patientId: patientId) { Task { await load() } } }
+            .sheet(isPresented: $showShift) { ShiftSheet(patientId: patientId, team: detail?.team ?? [], isLead: detail?.yourRole == "lead") { Task { await load() } } }
             .overlay(alignment: .bottom) {
                 if let toast {
                     Text(toast).font(.callout.weight(.semibold)).padding(14).frame(maxWidth: .infinity)
@@ -121,7 +121,7 @@ struct TodayView: View {
             _ = await Reminders.requestPermission()
         }
         guard let upcoming = try? await api.schedule(patientId, day: Date(), days: 2), let appts = try? await api.appointments(patientId) else { return }
-        await Reminders.sync(patientName: name, doses: upcoming.doses, appointments: appts)
+        await Reminders.sync(patientName: name, doses: upcoming.doses, appointments: appts, meId: api.me?.user.id)
     }
 
     private func undo(_ d: Dose) async {
@@ -157,6 +157,10 @@ struct DoseRow: View {
                         .overlay(Capsule().strokeBorder(color, lineWidth: 1.5)).foregroundStyle(color)
                 }
                 if !dose.instructions.isEmpty { Text(dose.instructions).font(.subheadline).foregroundStyle(.secondary) }
+                if dose.status != "given", let duty = dose.onDuty {
+                    if duty.isEmpty { Text("Nobody is on duty for this dose").font(.footnote.weight(.semibold)).foregroundStyle(Color.warn) }
+                    else { Text("On duty: " + duty.map { $0.id == meId ? "you" : $0.name }.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary) }
+                }
                 if let note = dose.note {
                     Text(note).font(.footnote).padding(8).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.pill)).foregroundStyle(Color.pillInk)
@@ -235,28 +239,4 @@ struct GiveSheet: View {
     }
 }
 
-struct ShiftSheet: View {
-    let patientId: Int
-    let done: () -> Void
-    @Environment(CareAPI.self) private var api
-    @Environment(\.dismiss) private var dismiss
-    @State private var hours = 8.0
-    @State private var error: String?
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Stepper("For \(hours.formatted()) hours", value: $hours, in: 0.5...72, step: 0.5)
-                if let error { Text(error).foregroundStyle(Color.warn) }
-            }
-            .navigationTitle("Start my shift").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("I'm on duty") { Task { do { try await api.startShift(patientId, hours: hours); done(); dismiss() } catch { self.error = error.localizedDescription } } }.bold()
-                }
-            }
-        }
-        .presentationDetents([.height(220)])
-    }
-}

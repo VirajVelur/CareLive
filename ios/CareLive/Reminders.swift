@@ -14,7 +14,8 @@ enum Reminders {
     }
 
     /// Replace all CareLive reminders with ones for the doses and appointments still ahead.
-    static func sync(patientName: String, doses: [Dose], appointments: [Appointment]) async {
+    /// Only doses on this person's shifts, or with nobody on duty, remind them: the rest belong to whoever is on shift.
+    static func sync(patientName: String, doses: [Dose], appointments: [Appointment], meId: Int? = nil) async {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("carelive-") }
         center.removePendingNotificationRequests(withIdentifiers: pending)
@@ -24,7 +25,7 @@ enum Reminders {
 
         let now = Date()
         var count = 0
-        for d in doses where d.status != "given" && d.projected != true {
+        for d in doses where d.status != "given" && d.projected != true && (meId == nil || d.onDuty == nil || d.onDuty!.isEmpty || d.onDuty!.contains { $0.id == meId }) {
             guard let at = When.date(d.scheduledFor), at > now, count < 50 else { continue }
             let c = UNMutableNotificationContent()
             c.title = "\(d.medication) \(d.dose) for \(patientName)"
