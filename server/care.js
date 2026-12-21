@@ -306,11 +306,15 @@ export const Care = (db) => {
     for (const m of meds) {
       const admins = all('SELECT * FROM administrations WHERE medication_id = ? ORDER BY given_at', m.id);
       if (m.schedule_type === 'fixed') {
+        // No doses before the day the medication was added, unless one was actually recorded.
+        const firstDay = m.created_at ? startOfDay(new Date(m.created_at)) : null;
         for (let day = startOfDay(from); day < to; day = addDays(day, 1)) {
           for (const t of JSON.parse(m.times)) {
             const s = localAt(day, t);
             if (s < from || s >= to) continue;
-            out.push(instance(m, s, admins.find(a => a.scheduled_for === s.toISOString())));
+            const admin = admins.find(a => a.scheduled_for === s.toISOString());
+            if (!admin && firstDay && day < firstDay) continue;
+            out.push(instance(m, s, admin));
           }
         }
       } else {

@@ -135,6 +135,11 @@ test('apps: sign up, add a patient and medication, give and undo a dose', async 
   assert.equal(m.schedule_text, 'Every day at 00:00 and 23:59');
   const day = (await api(`/api/patients/${p.id}/schedule`, { token: t })).data.doses;
   assert.equal(day.length, 2);
+  // A medication added today has no doses on the days before it existed.
+  const from = new Date(); from.setDate(from.getDate() - 3);
+  const ymd = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
+  const week = (await api(`/api/patients/${p.id}/schedule?from=${ymd}&days=4`, { token: t })).data.doses;
+  assert.equal(week.length, 2, JSON.stringify(week.map(d => d.scheduled_for)));
   const first = day[0];
   const g = await api(`/api/patients/${p.id}/doses`, { method: 'POST', token: t, body: { medication_id: m.id, scheduled_for: first.scheduled_for } });
   assert.equal(g.status, 200, JSON.stringify(g.data));
