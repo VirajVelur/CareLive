@@ -10,6 +10,12 @@ import { makeMcpHandler, PROTOCOL_VERSIONS, TOOLS } from './mcp.js';
 import { makeOAuth } from './oauth.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const AGENT_WRITES = [
+  ['POST', /^\/api\/patients\/\d+\/doses$/], ['POST', /^\/api\/patients\/\d+\/duty$/], ['DELETE', /^\/api\/patients\/\d+\/duty$/],
+  ['DELETE', /^\/api\/patients\/\d+\/shifts\/\d+$/], ['POST', /^\/api\/patients\/\d+\/symptoms$/],
+  ['POST', /^\/api\/patients\/\d+\/appointments$/], ['PUT', /^\/api\/patients\/\d+\/appointments\/\d+$/],
+  ['POST', /^\/api\/patients\/\d+\/medications\/\d+\/refill$/],
+];
 
 export function createApp({ dbFile = process.env.CARELIVE_DB || join(here, 'data', 'carelive.db'), baseUrl } = {}) {
   const db = openDb(dbFile);
@@ -57,7 +63,7 @@ export function createApp({ dbFile = process.env.CARELIVE_DB || join(here, 'data
   route('POST', '/api/logout', ({ auth }) => { db.prepare('DELETE FROM tokens WHERE token = ?').run(auth.token); return { ok: true }; });
   route('GET', '/api/me', ({ user }) => ({
     user: care.pub(user), patients: care.patientsFor(user), agents: care.agentsFor(user),
-    calendar_url: `${mcpBase()}/cal/${user.cal_token}.ics`,
+    calendar_url: `${mcpBase()}/cal/${user.cal_token}.ics`, team_calendar_url: `${mcpBase()}/cal/${user.cal_token}.ics?view=team`,
   }));
 
   // --- agent sign-in (device flow) ---
@@ -93,6 +99,11 @@ export function createApp({ dbFile = process.env.CARELIVE_DB || join(here, 'data
   // --- duty ---
   route('POST', '/api/patients/:pid/duty', ({ user, params, body }) => ({ on_duty: care.startShift(user, params.pid, body) }));
   route('DELETE', '/api/patients/:pid/duty', ({ user, params }) => ({ on_duty: care.endShift(user, params.pid) }));
+  route('GET', '/api/patients/:pid/shifts', ({ user, params, url }) => care.listShifts(user, params.pid, { days: url.searchParams.get('days') || 7 }));
+  route('DELETE', '/api/patients/:pid/shifts/:sid', ({ user, params }) => care.dropShift(user, params.pid, params.sid));
+  route('GET', '/api/conditions', () => ({ conditions: care.conditions() }), { auth: false });
+  route('GET', '/api/patients/:pid/symptom-options', ({ user, params }) => care.symptomOptions(user, params.pid));
+  route('GET', '/api/patients/:pid/condition-info', ({ user, params }) => care.conditionInfo(user, params.pid));
 
   // --- patient profile, refills ---
   route('PUT', '/api/patients/:pid', ({ user, params, body }) => care.updatePatient(user, params.pid, body));
@@ -159,7 +170,10 @@ export function createApp({ dbFile = process.env.CARELIVE_DB || join(here, 'data
         const mine = () => new Set(care.patientsFor(auth.user).map(p => p.id));
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
         res.write(': connected\n\n');
-        const onAct = (a) => { if (mine().has(a.patient_id)) res.write(`event: activity\ndata: ${JSON.stringify(a)}\n\n`); };
+        const onAct = (a) => {
+          if (!care.authenticate(url.searchParams.get('token'))) { bus.off('activity', onAct); clearInterval(ping); return res.end(); }   // disconnected: stop listening
+          if (mine().has(a.patient_id)) res.write(`event: activity\ndata: ${JSON.stringify(a)}\n\n`);
+        };
         bus.on('activity', onAct);
         const ping = setInterval(() => res.write(': ping\n\n'), 25000);
         req.on('close', () => { bus.off('activity', onAct); clearInterval(ping); });
@@ -169,7 +183,7 @@ export function createApp({ dbFile = process.env.CARELIVE_DB || join(here, 'data
       // Calendar subscription feed: /cal/<secret>.ics
       const cal = /^\/cal\/([\w-]+)\.ics$/.exec(path);
       if (cal && req.method === 'GET') {
-        const ics = care.calendarFor(cal[1]);
+        const ics = care.calendarFor(cal[1], url.searchParams.get('view') === 'team' ? 'team' : 'mine');
         if (!ics) { res.writeHead(404); return res.end('Not found'); }
         res.writeHead(200, { 'content-type': 'text/calendar; charset=utf-8', 'cache-control': 'no-store' });
         return res.end(ics);
@@ -185,6 +199,10 @@ export function createApp({ dbFile = process.env.CARELIVE_DB || join(here, 'data
           if (r.auth && !auth) return send(res, 401, { error: 'NOT_SIGNED_IN', message: 'Sign in first.' });
           if (auth?.kind === 'agent' && req.method !== 'GET' && !auth.scopes.includes('write'))
             return send(res, 403, { error: 'READ_ONLY', message: 'This agent has read-only access.' });
+          // "See and record doses" means exactly what the approval screen says: doses, shifts, symptoms,
+          // appointments and refills. Medications, the patient profile, the team and other agents stay with people.
+          if (auth?.kind === 'agent' && req.method !== 'GET' && !AGENT_WRITES.some(([m, re]) => m === req.method && re.test(path)))
+            return send(res, 403, { error: 'PEOPLE_ONLY', message: 'Agents cannot do this. Ask the person to do it in the CareLive app.' });
           const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
           const out = await r.fn({ req, res, params, body, auth, user: auth?.user, url });
           return send(res, 200, out ?? { ok: true });

@@ -78,7 +78,7 @@ test('the session 5 demo: two caregivers, one early dose, no double-dosing', asy
   assert.equal(rec.isError, false, JSON.stringify(rec.data));
   assert.equal(rec.data.recorded.given_by.name, 'Asha');
   assert.equal(rec.data.recorded.via, 'agent:Claude Duet (Asha)');
-  assert.deepEqual(rec.data.warnings, []);                 // Asha is on duty: no warning
+  assert.deepEqual(rec.data.warnings.filter(w => !/^Filed as/.test(w)), []);   // Asha is on duty: no duty warning (a late-dose note depends on the clock)
 
   // 4. Ben's agent is asked "was it already given?" and answers with who and when.
   const benCheck = await tool(ben.agent, 'get_medication_administration', { medication: 'Donepezil', scheduled_for: done.scheduled_for });
@@ -230,4 +230,41 @@ test('appointments and refills', async () => {
   const before = (await tool(agent, 'get_care_overview', {})).data.medications.find(m => m.name === 'Lisinopril').supply;
   const after = (await tool(agent, 'record_refill', { medication: 'lisinopril', count: 30 })).data;
   assert.equal(after.supply, before + 30);
+});
+
+test('session 6: issue fixes, symptom checklist, diagnoses, shift calendars', async () => {
+  const asha = await connectAgent('asha@example.com', 'Claude (Asha)');
+  // #1: the issue's examples now come back as emergencies.
+  for (const d of ['feels like an elephant is sitting on it', "she's throwing up blood", "he's grabbing his throat and can't make any sound", 'her face and lips swelled up', 'he wrote a note saying goodbye'])
+    assert.equal((await tool(asha.agent, 'log_symptom', { symptom: d, severity: 'mild' })).data.level, 'emergency', d);
+  // #5: an agent token can't change medications or the team through the app's API.
+  const p = (await tool(asha.agent, 'list_patients')).data.patients[0];
+  assert.equal((await api(`/api/patients/${p.id}/team`, { method: 'POST', token: asha.agent, body: { email: 'x@example.com' } })).status, 403);
+  assert.equal((await api(`/api/patients/${p.id}`, { method: 'PUT', token: asha.agent, body: { care_notes: 'x' } })).status, 403);
+  // Diagnoses and the checklist.
+  const sess = (await api('/api/login', { method: 'POST', body: { email: 'asha@example.com', password: 'carelive-demo-2026' } })).data.token;
+  const up = await api(`/api/patients/${p.id}`, { method: 'PUT', token: sess, body: { diagnoses: [{ condition: 'alzheimers', stage: 'Moderate (middle stage)', onset_year: 2021 }] } });
+  assert.equal(up.status, 200); assert.match(up.data.patient.diagnoses[0].summary, /Alzheimer's disease, Moderate/);
+  const opts = (await api(`/api/patients/${p.id}/symptom-options`, { token: sess })).data;
+  assert.ok(opts.symptoms.some(s => s.id === 'wander')); assert.equal(opts.symptoms[0].level, 'emergency');
+  const many = (await api(`/api/patients/${p.id}/symptoms`, { method: 'POST', token: sess, body: { entries: [{ code: 'sundown', severity: 'mild' }, { code: 'fever', severity: 'mild', notes: '100.9F' }, { code: 'other', symptom: 'Itchy eyes', severity: 'mild' }] } })).data;
+  assert.equal(many.entries.length, 3); assert.equal(many.level, 'call_doctor');
+  assert.ok(many.entries[2].emergency_notice);
+  // #2: a second dose minutes after the first is refused unless confirmed.
+  const day = (await api(`/api/patients/${p.id}/schedule?days=2`, { token: sess })).data.doses.filter(d => d.medication === 'Metformin' && d.status !== 'given');
+  const r1 = await api(`/api/patients/${p.id}/doses`, { method: 'POST', token: sess, body: { medication: 'Metformin', scheduled_for: day[0].scheduled_for } });
+  // An earlier test already gave Metformin minutes ago, so this is refused as too soon.
+  assert.equal(r1.data.error, 'TOO_SOON', JSON.stringify(r1.data));
+  const r2 = await api(`/api/patients/${p.id}/doses`, { method: 'POST', token: sess, body: { medication: 'Metformin', scheduled_for: day[1].scheduled_for } });
+  assert.equal(r2.data.error, 'TOO_SOON');
+  assert.equal((await api(`/api/patients/${p.id}/doses`, { method: 'POST', token: sess, body: { medication: 'Metformin', scheduled_for: day[0].scheduled_for, confirm_early: true } })).status, 200);
+  // Shift calendars: Ben's planned shift puts its doses on his calendar, not Asha's.
+  const benS = (await api('/api/login', { method: 'POST', body: { email: 'ben@example.com', password: 'carelive-demo-2026' } })).data.token;
+  const t = new Date(); t.setDate(t.getDate() + 2); t.setHours(7, 0, 0, 0);
+  await api(`/api/patients/${p.id}/duty`, { method: 'POST', token: benS, body: { start_at: t.toISOString(), hours: 4 } });
+  const cal = async (tok) => { const u = (await api('/api/me', { token: tok })).data.calendar_url; return (await fetch(u)).text(); };
+  const stamp = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const eight = new Date(t); eight.setHours(8);
+  assert.match(await cal(benS), new RegExp(`DTSTART:${stamp(eight)}`));
+  assert.doesNotMatch(await cal(sess), new RegExp(`DTSTART:${stamp(eight)}`));
 });

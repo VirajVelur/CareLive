@@ -52,13 +52,14 @@ export const TOOLS = [
   {
     name: 'record_medication_administration',
     title: 'Record a dose as given',
-    description: "Record that a dose was given. By default the signed-in caregiver gave it, just now. Refuses if that dose was already given (and says by whom), so a patient is never double-dosed. Only call this after the person confirms they actually gave it.",
+    description: "Record that a dose was given. By default the signed-in caregiver gave it, just now. Refuses if that dose was already given (and says by whom), so a patient is never double-dosed. Only call this after the person confirms they actually gave it, and say back which scheduled dose (its local time) you are recording first; get_medication_administration lists open_doses when there is more than one.",
     inputSchema: { type: 'object', properties: { ...patientArg,
       medication: { type: 'string', description: 'Medication name or id.' },
       scheduled_for: { type: 'string', description: 'Exact scheduled time (ISO) of the dose, if known.' },
       given_at: { type: 'string', description: 'When it was given, ISO or HH:MM today. Default now.' },
       given_by_email: { type: 'string', description: 'Only if someone else on the team gave it.' },
-      notes: { type: 'string', description: 'Optional note, e.g. "taken with breakfast".' } },
+      notes: { type: 'string', description: 'Optional note, e.g. "taken with breakfast".' },
+      confirm_early: { type: 'boolean', description: 'Only after a TOO_SOON refusal, when the person confirms the extra dose really was given.' } },
       required: ['medication'] },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
@@ -74,8 +75,10 @@ export const TOOLS = [
     title: 'Start or end my shift',
     description: 'Start a duty shift for the signed-in caregiver (default 8 hours from now) or end the current one.',
     inputSchema: { type: 'object', properties: { ...patientArg,
-      action: { type: 'string', enum: ['start', 'end'] },
-      hours: { type: 'number', description: 'Shift length when starting. Default 8.' } },
+      action: { type: 'string', enum: ['start', 'end', 'drop'], description: "start (now, or later with start_at), end the current one, or drop a planned shift by shift_id." },
+      hours: { type: 'number', description: 'Shift length when starting. Default 8.' },
+      start_at: { type: 'string', description: 'ISO time to plan a future shift.' },
+      shift_id: { type: 'integer', description: 'For drop.' } },
       required: ['action'] },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
@@ -86,8 +89,8 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { ...patientArg,
       symptom: { type: 'string', description: 'Short description in the caregiver\'s words, e.g. "more confused than usual".' },
       severity: { type: 'string', enum: ['mild', 'moderate', 'severe'], description: "The caregiver's own judgement. Ask if unsure." },
-      notes: { type: 'string', description: 'Details: when it started, what helped, temperature, etc.' } },
-      required: ['symptom', 'severity'] },
+      notes: { type: 'string', description: 'Details: when it started, what helped, temperature, etc.' },
+      entries: { type: 'array', description: 'Several symptoms at once instead of symptom/severity: [{ code (from the patient\'s symptom checklist) or symptom, severity, notes }].', items: { type: 'object' } } } },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   },
   {
@@ -142,7 +145,7 @@ const WRITE_TOOLS = new Set(['record_medication_administration', 'set_on_duty', 
 
 export const INSTRUCTIONS = `CareLive keeps one shared medication record for a patient's whole care team.
 You act as the signed-in caregiver. Before anyone gives a dose, check it with get_medication_administration so nobody double-doses.
-Only record a dose after the person confirms they gave it. If log_symptom returns 'emergency', tell the person to call 911 before anything else.
+Only record a dose after the person confirms they gave it. If log_symptom returns 'emergency', tell the person to call 911 before anything else. Pass on CareLive's advice as written: never tell anyone to give, hold, skip or add a dose, or to take any medicine (aspirin included); that is for the doctor, pharmacist or 911.
 Times are ISO 8601; show them to people in their local time.`;
 
 export function makeMcpHandler(care, getBase) {
@@ -182,8 +185,8 @@ export function makeMcpHandler(care, getBase) {
       }
       case 'get_medication_administration': return care.getDose(u, pid(), args);
       case 'record_medication_administration': return care.recordDose(u, pid(), args, via);
-      case 'get_on_duty': return { on_duty: care.onDuty(pid()), team: care.teamOf(pid()) };
-      case 'set_on_duty': { const id = pid(); return { on_duty: args.action === 'end' ? care.endShift(u, id) : care.startShift(u, id, { hours: args.hours }) }; }
+      case 'get_on_duty': { const id = pid(); return { on_duty: care.onDuty(id), upcoming: care.listShifts(u, id).shifts, team: care.teamOf(id) }; }
+      case 'set_on_duty': { const id = pid(); if (args.action === 'drop') return care.dropShift(u, id, args.shift_id); return { on_duty: args.action === 'end' ? care.endShift(u, id) : care.startShift(u, id, { hours: args.hours, start_at: args.start_at }) }; }
       case 'log_symptom': return care.logSymptom(u, pid(), args, via);
       case 'get_symptoms': return { symptoms: care.listSymptoms(u, pid(), args) };
       case 'get_appointments': return { appointments: care.listAppointments(u, pid(), args) };

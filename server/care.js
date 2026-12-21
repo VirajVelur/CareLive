@@ -2,6 +2,7 @@
 // functions, so a person and their agent always get exactly the same checks.
 import { EventEmitter } from 'node:events';
 import { now, newToken, hashPassword, checkPassword } from './db.js';
+import { CONDITIONS, checklistFor, findSymptom, catalog, medlinePlus, OTHER_NOTICE } from './conditions.js';
 
 export const bus = new EventEmitter();
 bus.setMaxListeners(0);
@@ -38,7 +39,8 @@ export const Care = (db) => {
     for (const inv of all('SELECT * FROM invites WHERE email = ?', email)) {
       run('INSERT OR IGNORE INTO team (patient_id, user_id, role) VALUES (?,?,?)', inv.patient_id, id, inv.role);
       run('DELETE FROM invites WHERE patient_id = ? AND email = ?', inv.patient_id, email);
-      log(inv.patient_id, id, 'team', `${name} joined the care team.`);
+      // No email is sent, so CareLive cannot prove the address is theirs: ask the lead to check.
+      log(inv.patient_id, id, 'team', `${name} joined the care team with the invite sent to ${email}. Team lead: make sure this is the person you invited.`);
     }
     return one('SELECT * FROM users WHERE id = ?', id);
   }
@@ -152,10 +154,50 @@ export const Care = (db) => {
     return hit.id;
   }
 
-  function createPatient(user, { name, notes = '' }) {
+  // Optional diagnoses, each with the sub-questions for that condition (stage, year symptoms started…).
+  function cleanDiagnoses(list) {
+    if (list === undefined || list === null) return undefined;
+    if (typeof list === 'string') { try { list = JSON.parse(list || '[]'); } catch { throw new CareError(400, 'BAD_INPUT', 'diagnoses must be a list.'); } }
+    if (!Array.isArray(list)) throw new CareError(400, 'BAD_INPUT', 'diagnoses must be a list.');
+    if (list.length > 8) throw new CareError(400, 'BAD_INPUT', 'At most 8 diagnoses.');
+    const out = [];
+    for (const d of list) {
+      const key = String(d?.condition ?? '');
+      if (key !== 'other' && out.some(x => x.condition === key)) continue;
+      if (key === 'other') {
+        const name = String(d.name ?? '').trim().slice(0, 80);
+        if (!name) throw new CareError(400, 'BAD_INPUT', 'Name the other diagnosis.');
+        out.push({ condition: 'other', name }); continue;
+      }
+      const c = CONDITIONS[key];
+      if (!c) throw new CareError(400, 'BAD_INPUT', `Unknown diagnosis "${key}". Use one of: ${Object.keys(CONDITIONS).join(', ')}, or "other" with a name.`);
+      const clean = { condition: key };
+      for (const f of c.details) {
+        const v = d[f.key];
+        if (v === undefined || v === null || v === '') continue;
+        if (f.options && !f.options.includes(String(v))) throw new CareError(400, 'BAD_INPUT', `${c.name}: ${f.label} must be one of ${f.options.join(', ')}.`);
+        if (f.type === 'year') {
+          const y = Number(v);
+          if (!(Number.isInteger(y) && y >= 1900 && y <= new Date().getFullYear())) throw new CareError(400, 'BAD_INPUT', `${c.name}: ${f.label} must be a year like 2021.`);
+          clean[f.key] = y;
+        } else clean[f.key] = String(v).trim().slice(0, 80);
+      }
+      out.push(clean);
+    }
+    return out;
+  }
+  const diagnosesOf = (pid) => JSON.parse(one('SELECT diagnoses FROM patients WHERE id = ?', pid)?.diagnoses || '[]');
+  const diagView = (list) => list.map(d => {
+    const c = CONDITIONS[d.condition];
+    const extra = c ? c.details.filter(f => d[f.key] !== undefined).map(f => f.type === 'year' ? `since ${d[f.key]}` : d[f.key]) : [];
+    return { ...d, name: c ? c.name : d.name, summary: [c ? c.name : d.name, ...extra].join(', ') };
+  });
+
+  function createPatient(user, { name, notes = '', diagnoses }) {
     name = String(name ?? '').trim();
     if (!name) throw new CareError(400, 'BAD_INPUT', 'Patient name is required.');
-    const id = Number(run('INSERT INTO patients (name, notes, created_at) VALUES (?,?,?)', name, String(notes), now()).lastInsertRowid);
+    const dx = cleanDiagnoses(diagnoses) || [];
+    const id = Number(run('INSERT INTO patients (name, notes, diagnoses, created_at) VALUES (?,?,?,?)', name, String(notes), JSON.stringify(dx), now()).lastInsertRowid);
     run("INSERT INTO team (patient_id, user_id, role) VALUES (?,?,'lead')", id, user.id);
     log(id, user.id, 'team', `${user.name} started a care team for ${name}.`);
     return id;
@@ -188,8 +230,9 @@ export const Care = (db) => {
     const role = member(user, pid);
     const p = one('SELECT * FROM patients WHERE id = ?', pid);
     return {
-      patient: { id: p.id, name: p.name, notes: p.notes, doctor_name: p.doctor_name, doctor_phone: p.doctor_phone, care_notes: p.care_notes }, your_role: role,
+      patient: { id: p.id, name: p.name, notes: p.notes, doctor_name: p.doctor_name, doctor_phone: p.doctor_phone, care_notes: p.care_notes, diagnoses: diagView(JSON.parse(p.diagnoses || '[]')) }, your_role: role,
       team: teamOf(pid),
+      upcoming_shifts: shiftsOf(pid, new Date(), addDays(new Date(), 7)).map(shiftView),
       invites: all('SELECT email, role FROM invites WHERE patient_id = ?', pid),
       on_duty: onDuty(pid),
       medications: medsOf(pid),
@@ -283,10 +326,13 @@ export const Care = (db) => {
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
   const hhmm = (d) => d.toTimeString().slice(0, 5);
   const userName = (id) => pub(one('SELECT * FROM users WHERE id = ?', id));
+  // Times for people: agents read the UTC ISO times aloud, so every dose also carries local text.
+  const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const local = (d) => new Date(d).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
   function adminView(a) {
     return a && {
-      administration_id: a.id, given_at: a.given_at, given_by: userName(a.given_by),
+      administration_id: a.id, given_at: a.given_at, given_local: local(a.given_at), given_by: userName(a.given_by),
       recorded_by: userName(a.recorded_by), via: a.via, notes: a.notes,
     };
   }
@@ -296,7 +342,7 @@ export const Care = (db) => {
     const status = admin ? 'given' : n > t + OVERDUE_AFTER ? 'overdue' : n >= t - DUE_BEFORE ? 'due' : 'upcoming';
     return {
       medication_id: m.id, medication: m.name, dose: m.dose, instructions: m.instructions,
-      scheduled_for: sched.toISOString(), status, ...(admin ? adminView(admin) : {}), ...(extraNote ? { note: extraNote } : {}),
+      scheduled_for: sched.toISOString(), scheduled_local: local(sched), status, ...(admin ? adminView(admin) : {}), ...(extraNote ? { note: extraNote } : {}),
     };
   }
 
@@ -344,13 +390,21 @@ export const Care = (db) => {
     }
     return out.sort((a, b) => a.scheduled_for.localeCompare(b.scheduled_for) || a.medication.localeCompare(b.medication));
   }
+  // The shortest normal time between two doses of a medication, in hours.
+  function minGapHours(m) {
+    if (m.schedule_type !== 'fixed') return m.interval_hours;
+    const t = JSON.parse(m.times).map(x => { const [h, mm] = x.split(':').map(Number); return h * 60 + mm; }).sort((a, b) => a - b);
+    if (t.length < 2) return 24;
+    return Math.min(...t.map((v, i) => (i ? v - t[i - 1] : v + 1440 - t.at(-1)))) / 60;
+  }
   const fmtDur = (min) => min % 60 === 0 ? `${min / 60} hour${min === 60 ? '' : 's'}` : min < 60 ? `${min} minutes` : `${Math.floor(min / 60)} h ${min % 60} min`;
 
   function schedule(user, pid, { from, days = 1 } = {}) {
     pid = Number(pid); member(user, pid);
     const f = from ? startOfDay(parseDay(from)) : startOfDay(new Date());
     const d = Math.min(Math.max(Number(days) || 1, 1), 31);
-    return { from: f.toISOString(), to: addDays(f, d).toISOString(), doses: dosesFor(pid, f, addDays(f, d)) };
+    const to = addDays(f, d), shifts = shiftsOf(pid, f, to);
+    return { from: f.toISOString(), to: to.toISOString(), timezone: TZ, doses: dosesFor(pid, f, to).map(x => ({ ...x, on_duty: dutyAt(shifts, x.scheduled_for) })) };
   }
 
   function parseDay(s) {
@@ -380,7 +434,10 @@ export const Care = (db) => {
       return hit;
     }
     if (!list.length) throw new CareError(404, 'NO_SUCH_DOSE', `No ${m.name} doses near that time.`);
-    return list.reduce((b, d) => Math.abs(new Date(d.scheduled_for) - at) < Math.abs(new Date(b.scheduled_for) - at) ? d : b);
+    // An earlier dose nobody recorded (given late) beats one that isn't due for hours: "I gave it an hour
+    // ago" at 3 pm means the missed 8 am dose, not tonight's.
+    const open = list.filter(d => d.status !== 'given' && new Date(d.scheduled_for) <= new Date(at.getTime() + 2 * HOUR) && new Date(d.scheduled_for) >= new Date(at.getTime() - 12 * HOUR));
+    return (open.length ? open : list).reduce((b, d) => Math.abs(new Date(d.scheduled_for) - at) < Math.abs(new Date(b.scheduled_for) - at) ? d : b);
   }
 
   function getDose(user, pid, { medication, scheduled_for, date }) {
@@ -389,7 +446,10 @@ export const Care = (db) => {
     const near = date ? parseTime(date, 'date') : new Date();
     const dose = pickInstance(pid, m, { scheduled_for, near });
     const upcoming = dosesFor(pid, new Date(), addDays(new Date(), 3), m).find(d => d.status !== 'given');
-    return { dose, next_due: upcoming ? { scheduled_for: upcoming.scheduled_for, note: upcoming.note } : null, on_duty: onDuty(pid) };
+    // Every dose of this medication from the last 12 hours that nobody has recorded, so an agent can ask which one was meant.
+    const open_doses = dosesFor(pid, new Date(near.getTime() - 12 * HOUR), new Date(near.getTime() + 2 * HOUR), m).filter(d => d.status !== 'given' && !d.projected)
+      .map(d => ({ scheduled_for: d.scheduled_for, scheduled_local: d.scheduled_local, status: d.status }));
+    return { dose, open_doses, next_due: upcoming ? { scheduled_for: upcoming.scheduled_for, scheduled_local: upcoming.scheduled_local, note: upcoming.note } : null, on_duty: onDuty(pid), timezone: TZ };
   }
 
   function recordDose(user, pid, body, via) {
@@ -413,7 +473,18 @@ export const Care = (db) => {
         { dose });
     }
     if (!body.scheduled_for && new Date(dose.scheduled_for) - givenAt > 6 * HOUR) {
-      throw new CareError(409, 'NOT_DUE', `No ${m.name} dose is due near ${givenAt.toLocaleString()}; the closest is ${new Date(dose.scheduled_for).toLocaleString()}. Pass scheduled_for if you really mean that one.`, { dose });
+      throw new CareError(409, 'NOT_DUE', `No ${m.name} dose is due near ${local(givenAt)}; the closest is ${local(dose.scheduled_for)}. Pass scheduled_for if you really mean that one.`, { dose });
+    }
+    // The double-dose rule above is per scheduled dose. This one is per time since a dose was actually given:
+    // two records less than half the usual gap apart are refused unless the person confirms it really happened.
+    const gapH = minGapHours(m);
+    const close = all('SELECT * FROM administrations WHERE medication_id = ? AND scheduled_for != ?', m.id, dose.scheduled_for)
+      .find(a => Math.abs(new Date(a.given_at) - givenAt) < gapH * HOUR / 2);
+    if (close && !body.confirm_early) {
+      const mins = Math.round(Math.abs(new Date(close.given_at) - givenAt) / MIN);
+      throw new CareError(409, 'TOO_SOON',
+        `${m.name} was already given at ${local(close.given_at)} by ${userName(close.given_by).name}, ${fmtDur(mins)} ${new Date(close.given_at) <= givenAt ? 'before' : 'after'} this one. Doses are usually ${gapH} hours apart. Don't give another dose unless the doctor or pharmacist says to. If this dose really was given, record it again with confirm_early.`,
+        { last_given: adminView(close) });
     }
     let r;
     try {
@@ -424,6 +495,10 @@ export const Care = (db) => {
       throw e;
     }
     const warnings = [];
+    const off = Math.round((givenAt - new Date(dose.scheduled_for)) / MIN);
+    if (Math.abs(off) >= 120)
+      warnings.push(`Filed as the ${local(dose.scheduled_for)} dose, given ${fmtDur(Math.abs(off))} ${off > 0 ? 'late' : 'early'}. If a different dose was meant, undo this record and record it with that dose's time.`);
+    if (close) warnings.push(`Recorded although another ${m.name} dose was given at ${local(close.given_at)}. Tell the doctor or pharmacist.`);
     const duty = onDuty(pid);
     if (duty.length && !duty.some(d => d.user.id === giver.id))
       warnings.push(`${duty.map(d => d.user.name).join(' and ')} ${duty.length > 1 ? 'are' : 'is'} on duty right now, not ${giver.name}. Recorded anyway; check in with them.`);
@@ -460,16 +535,60 @@ export const Care = (db) => {
       .map(s => ({ shift_id: s.id, user: { id: s.user_id, name: s.name, email: s.email }, start_at: s.start_at, end_at: s.end_at }));
   }
 
-  function startShift(user, pid, { hours = 8, start_at, end_at } = {}) {
+  // Shifts that overlap a time window, and who is on duty at one moment. Doses belong to whoever is on duty
+  // when they are due, so each person's calendar follows the shifts (see calendarFor).
+  const shiftsOf = (pid, from, to) => all(`SELECT s.*, u.name, u.email FROM shifts s JOIN users u ON u.id = s.user_id
+    WHERE s.patient_id = ? AND s.start_at < ? AND s.end_at > ? ORDER BY s.start_at`, pid, new Date(to).toISOString(), new Date(from).toISOString());
+  const dutyAt = (shifts, iso) => shifts.filter(s => s.start_at <= iso && s.end_at > iso).map(s => ({ id: s.user_id, name: s.name }));
+  const shiftView = (s) => ({ shift_id: s.id, user: { id: s.user_id, name: s.name, email: s.email }, start_at: s.start_at, end_at: s.end_at,
+    start_local: local(s.start_at), end_local: local(s.end_at) });
+  const span = (s, e) => `${local(s)} to ${sameDate(s, e) ? hhmmLocal(e) : local(e)}`;
+  const sameDate = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+  const hhmmLocal = (d) => new Date(d).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+  function listShifts(user, pid, { days = 7 } = {}) {
     pid = Number(pid); member(user, pid);
+    return { shifts: shiftsOf(pid, new Date(), addDays(new Date(), Math.min(Math.max(Number(days) || 7, 1), 31))).map(shiftView), timezone: TZ };
+  }
+
+  // Start a shift now, or schedule one later. The team lead can put someone else on a shift.
+  function startShift(user, pid, { hours = 8, start_at, end_at, for_user_id, for_email } = {}) {
+    pid = Number(pid); const role = member(user, pid);
+    let who = user;
+    if (for_user_id || for_email) {
+      who = for_user_id ? one('SELECT * FROM users WHERE id = ?', Number(for_user_id)) : one('SELECT * FROM users WHERE email = ?', String(for_email).toLowerCase());
+      if (!who || !one('SELECT 1 FROM team WHERE patient_id = ? AND user_id = ?', pid, who.id)) throw new CareError(400, 'NOT_ON_TEAM', 'That person is not on the care team.');
+      if (who.id !== user.id && role !== 'lead') throw new CareError(403, 'LEAD_ONLY', 'Only the team lead can put someone else on a shift.');
+    }
     const s = start_at ? parseTime(start_at, 'start_at') : new Date();
     const e = end_at ? parseTime(end_at, 'end_at') : new Date(s.getTime() + Math.min(Math.max(Number(hours) || 8, 0.25), 72) * HOUR);
     if (e <= s) throw new CareError(400, 'BAD_INPUT', 'The shift must end after it starts.');
-    // Replace any shift of yours that overlaps.
-    run('DELETE FROM shifts WHERE patient_id = ? AND user_id = ? AND start_at < ? AND end_at > ?', pid, user.id, e.toISOString(), s.toISOString());
-    run('INSERT INTO shifts (patient_id, user_id, start_at, end_at) VALUES (?,?,?,?)', pid, user.id, s.toISOString(), e.toISOString());
-    log(pid, user.id, 'duty', `${user.name} is on duty ${s <= new Date() ? 'now' : 'from ' + hhmm(s)} until ${hhmm(e)}.`);
+    if (e < new Date()) throw new CareError(400, 'BAD_INPUT', 'That shift is already over.');
+    if (s > addDays(new Date(), 60)) throw new CareError(400, 'BAD_INPUT', 'Shifts can be planned up to 60 days ahead.');
+    // Replace any shift of theirs that overlaps.
+    run('DELETE FROM shifts WHERE patient_id = ? AND user_id = ? AND start_at < ? AND end_at > ?', pid, who.id, e.toISOString(), s.toISOString());
+    run('INSERT INTO shifts (patient_id, user_id, start_at, end_at) VALUES (?,?,?,?)', pid, who.id, s.toISOString(), e.toISOString());
+    const by = who.id === user.id ? '' : ` (${user.name} set this)`;
+    log(pid, user.id, 'duty', s <= new Date() ? `${who.name} is on duty now until ${hhmmLocal(e)}${by}.` : `${who.name} took the shift ${span(s, e)}${by}. Their calendar now has the doses in it.`);
     return onDuty(pid);
+  }
+
+  // Give up a shift (yours, or anyone's if you lead the team). One in progress ends now.
+  function dropShift(user, pid, shiftId) {
+    pid = Number(pid); const role = member(user, pid);
+    const sh = one('SELECT s.*, u.name FROM shifts s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.patient_id = ?', Number(shiftId), pid);
+    if (!sh) throw new CareError(404, 'NOT_FOUND', 'No such shift.');
+    if (sh.user_id !== user.id && role !== 'lead') throw new CareError(403, 'NOT_YOURS', 'Only the person on the shift or the team lead can remove it.');
+    const t = now();
+    if (sh.end_at <= t) throw new CareError(400, 'BAD_INPUT', 'That shift is already over.');
+    if (sh.start_at <= t) run('UPDATE shifts SET end_at = ? WHERE id = ?', t, sh.id); else run('DELETE FROM shifts WHERE id = ?', sh.id);
+    const from = sh.start_at > t ? new Date(sh.start_at) : new Date(), to = new Date(sh.end_at);
+    const left = shiftsOf(pid, from, to);
+    const uncovered = dosesFor(pid, from, to).filter(d => d.status !== 'given' && !dutyAt(left, d.scheduled_for).length).length;
+    const what = sh.user_id === user.id ? `${sh.name} gave up the shift` : `${user.name} took ${sh.name} off the shift`;
+    log(pid, user.id, 'duty', `${what} ${span(sh.start_at, sh.end_at)}.`
+      + (uncovered ? ` ${uncovered} dose${uncovered === 1 ? ' has' : 's have'} nobody on duty now, so ${uncovered === 1 ? 'it shows' : 'they show'} on everyone's calendar.` : ''));
+    return listShifts(user, pid);
   }
 
   function endShift(user, pid) {
@@ -488,23 +607,31 @@ export const Care = (db) => {
   const activity = (user, pid, limit = 30) => { member(user, Number(pid)); return all('SELECT id, kind, message, created_at FROM activity WHERE patient_id = ? ORDER BY id DESC LIMIT ?', Number(pid), Math.min(Number(limit) || 30, 200)); };
 
   // ---------- calendar feed (.ics) ----------
-  function calendarFor(calToken) {
+  // view 'mine' (default): doses due during your shifts, plus any with nobody on duty so they are never missed.
+  // view 'team': every dose, labelled with who is on duty. Calendar apps refetch the feed, so when a shift
+  // changes hands the doses move from one person's calendar to the other's on their own.
+  function calendarFor(calToken, view = 'mine') {
     const u = one('SELECT * FROM users WHERE cal_token = ?', String(calToken));
     if (!u) return null;
     const from = addDays(startOfDay(new Date()), -2), to = addDays(startOfDay(new Date()), 14);
     const esc = (s) => String(s).replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
     const stamp = (iso) => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '');
     const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//CareLive//Medications//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
-      `X-WR-CALNAME:CareLive`, 'X-PUBLISHED-TTL:PT15M', 'REFRESH-INTERVAL;VALUE=DURATION:PT15M'];
+      `X-WR-CALNAME:${view === 'team' ? 'CareLive (whole team)' : 'CareLive'}`, 'X-PUBLISHED-TTL:PT15M', 'REFRESH-INTERVAL;VALUE=DURATION:PT15M'];
     for (const p of patientsFor(u)) {
+      const shifts = shiftsOf(p.id, from, to);
       for (const d of dosesFor(p.id, from, to)) {
+        const duty = dutyAt(shifts, d.scheduled_for), mine = duty.some(x => x.id === u.id);
+        if (view !== 'team' && duty.length && !mine) continue;   // someone else's shift
         const start = new Date(d.scheduled_for), end = new Date(start.getTime() + 15 * MIN);
-        const desc = [d.instructions, d.note, d.status === 'given' ? `Given by ${d.given_by.name} at ${new Date(d.given_at).toLocaleTimeString()}` : 'Not given yet. Record it in CareLive when you give it.'].filter(Boolean).join('\n');
+        const who = mine ? 'You are on duty for this dose.' : duty.length ? `On duty: ${duty.map(x => x.name).join(' and ')}.` : 'Nobody is on duty for this dose yet. Take the shift in CareLive, or make sure someone gives it.';
+        const desc = [d.instructions, d.note, d.status === 'given' ? `Given by ${d.given_by.name} at ${hhmmLocal(d.given_at)}` : 'Not given yet. Record it in CareLive when you give it.', who].filter(Boolean).join('\n');
+        const tag = d.status === 'given' ? '✓ ' : !duty.length ? 'No one on duty · ' : view === 'team' && !mine ? `${duty.map(x => x.name).join(', ')} · ` : '';
         lines.push('BEGIN:VEVENT', `UID:carelive-${d.medication_id}-${stamp(d.scheduled_for)}@carelive`, `DTSTAMP:${stamp(now())}`,
           `DTSTART:${stamp(start.toISOString())}`, `DTEND:${stamp(end.toISOString())}`,
-          `SUMMARY:${esc(`${d.status === 'given' ? '✓ ' : ''}${p.name}: ${d.medication}${d.dose ? ' ' + d.dose : ''}`)}`,
+          `SUMMARY:${esc(`${tag}${p.name}: ${d.medication}${d.dose ? ' ' + d.dose : ''}`)}`,
           `DESCRIPTION:${esc(desc)}`);
-        if (d.status !== 'given') lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(`${d.medication} for ${p.name}`)}`, 'TRIGGER:-PT10M', 'END:VALARM');
+        if (d.status !== 'given' && (mine || !duty.length)) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(`${d.medication} for ${p.name}`)}`, 'TRIGGER:-PT10M', 'END:VALARM');
         lines.push('END:VEVENT');
       }
       for (const a of appointmentsFor(p.id, from, addDays(from, 90))) {
@@ -529,8 +656,9 @@ export const Care = (db) => {
     const v = (k, max = 500) => b[k] === undefined ? p[k] : String(b[k]).trim().slice(0, max);
     const name = v('name', 100);
     if (!name) throw new CareError(400, 'BAD_INPUT', 'Name is required.');
-    run('UPDATE patients SET name=?, notes=?, doctor_name=?, doctor_phone=?, care_notes=? WHERE id=?',
-      name, v('notes'), v('doctor_name', 100), v('doctor_phone', 40), v('care_notes', 2000), pid);
+    const dx = cleanDiagnoses(b.diagnoses);
+    run('UPDATE patients SET name=?, notes=?, doctor_name=?, doctor_phone=?, care_notes=?, diagnoses=? WHERE id=?',
+      name, v('notes'), v('doctor_name', 100), v('doctor_phone', 40), v('care_notes', 2000), dx ? JSON.stringify(dx) : p.diagnoses, pid);
     log(pid, user.id, 'team', `${user.name} updated ${name}'s care details.`);
     return patientDetail(user, pid);
   }
@@ -594,52 +722,112 @@ export const Care = (db) => {
 
   // ---------- symptoms and escalation ----------
   // General guidance only, written to err on the side of getting help. Not a diagnosis.
+  // Free-text check for emergencies, used on "Other" symptoms and on every note. It errs on the side of 911.
+  // It still only knows the wordings below, so the checklist (with the emergency signs listed first) is the
+  // main way to log, and every answer says to call 911 if in doubt. Tested against the examples in issue #1.
+  const NEAR = '\\W+(?:\\w+\\W+){0,4}?';   // up to four words in between
   const EMERGENCY = [
-    [/chest (pain|pressure|tight)/i, 'chest pain or pressure'],
-    [/(trouble|difficulty|hard time|struggling) breathing|short(ness)? of breath|can'?t breathe|gasping/i, 'trouble breathing'],
-    [/faint|passed out|unresponsive|won'?t wake|can'?t (be )?wake|unconscious/i, 'fainting or not responding'],
-    [/seizure|convuls/i, 'a seizure'],
-    [/face (is )?droop|slurred|one side (of the body )?(is )?(weak|numb)|stroke|sudden(ly)? (can'?t|cannot) (speak|talk|see)/i, 'signs of a stroke'],
-    [/severe bleeding|won'?t stop bleeding|(cough|vomit)\w* (up )?blood|blood in (vomit|stool)/i, 'serious bleeding'],
-    [/chok/i, 'choking'],
-    [/swelling of (the )?(face|lips|tongue|throat)|throat (is )?closing|anaphyla/i, 'a severe allergic reaction'],
-    [/hit (his|her|their|the) head|head injury/i, 'a head injury'],
-    [/suicid|wants? to die|kill (him|her|them)self/i, 'talk of self-harm'],
+    [new RegExp(`chest${NEAR}(pain|pressure|tight|hurt|squeez|crush|heav)|(pain|pressure|tight\\w*|squeez\\w*|crush\\w*|heav\\w*)${NEAR}chest|heart attack|elephant|sitting on (his|her|their|my) chest`, 'i'), 'chest pain or pressure'],
+    [/(trouble|difficulty|hard time|struggling) breathing|short(ness)? of breath|can'?t (breathe|get (a |his |her |their )?breath|catch (his|her|their) breath)|gasping|not breathing|stopped breathing|turn(ing|ed)? blue|(lips|face) (is |are |look\w* |went |turned )?(blue|grey|gray)/i, 'trouble breathing'],
+    [/faint|passed out|black(ed)? out|collaps|unresponsive|not responding|won'?t (wake|respond)|can'?t (be )?wake|unconscious|went limp/i, 'fainting or not responding'],
+    [/seizure|convuls|having a fit|(shaking|jerking|twitching) (all over|uncontrollably|and (won'?t|can'?t) stop)|eyes (rolled|rolling|roll) back/i, 'a seizure'],
+    [/droop|lopsided|slurr|garbled|one side (of (the|his|her|their) (body|face) )?(is |went |feels )?(weak|numb|limp)|can'?t (lift|raise|move) (his|her|their|one) (arm|leg)|stroke|sudden(ly)? (can'?t|cannot) (speak|talk|see|walk)|worst headache|sudden,? severe headache/i, 'signs of a stroke'],
+    [/severe bleeding|bleeding (heavily|a lot|badly|everywhere|won'?t stop)|won'?t stop bleeding|(can'?t|won'?t) stop the bleeding|blood (everywhere|pouring|gushing|spurting)|soaked (through )?(in|with) blood|(cough|vomit|throw|threw|puk|spit)\w*( \w+)? (up )?blood|blood in (the |his |her |their )?(vomit|stool|poop)|black,? tarry/i, 'serious bleeding'],
+    [/chok|grabb\w* (at )?(his|her|their) throat|can'?t (make (a|any) (sound|noise)|cough or speak)|something stuck in (his|her|their) throat/i, 'choking'],
+    [new RegExp(`(swell\\w*|swollen|puff\\w*)${NEAR}(face|lips?|tongue|throat)|(face|lips?|tongue|throat)${NEAR}(swell|swollen|puff)|throat (is |feels )?(closing|tight)|anaphyla`, 'i'), 'a severe allergic reaction'],
+    [/hit (his|her|their|the) head|head injury|(bump|bang)\w* (on )?(his|her|their|the) head|fell and hit/i, 'a head injury'],
+    [/suicid|wants? to die|kill (him|her|them)sel(f|ves)|end (it all|(his|her|their) (own )?life)|(note|letter) (saying|to say) goodbye|goodbye (note|letter)|better off (dead|without)|hurt (him|her|them)sel(f|ves)|(doesn'?t|don'?t|does not|do not) want to (live|be here)/i, 'talk of self-harm'],
+    [/overdos|took (all|the whole bottle|a handful)|swallowed (a bunch of|all|the) (pills|tablets)/i, 'a possible overdose'],
   ];
   const CALL_DOCTOR = /fever|temperature|\bfell\b|fall|fallen|confus|disoriented|agitat|hallucinat|not eating|won'?t eat|not drinking|dehydrat|vomit|diarrh|rash|swelling|dizz|pain|missed (a |her |his |their )?(dose|med)|wrong (dose|med)|double dose|took (it|them) twice/i;
+  const RANK = { watch: 0, call_doctor: 1, emergency: 2 };
+  const higher = (a, b) => (RANK[b] > RANK[a] ? b : a);
+  const NINE11 = "Call 911 now (or your local emergency number). Stay with them, and don't drive them yourself if they are very unwell. Then tell the rest of the care team.";
 
-  function escalation(pid, symptom, severity, notes) {
-    const text = `${symptom} ${notes}`;
+  // item: a checklist entry from conditions.js, or null for free text ("Other").
+  function escalation(pid, symptom, severity, notes, item = null) {
     const p = one('SELECT * FROM patients WHERE id = ?', pid);
     const doctor = p.doctor_name ? `${p.doctor_name}${p.doctor_phone ? ` (${p.doctor_phone})` : ''}` : `${p.name}'s doctor`;
-    const red = EMERGENCY.find(([re]) => re.test(text));
+    const red = EMERGENCY.find(([re]) => re.test(item ? notes : `${symptom} ${notes}`));
     const recent = one(`SELECT COUNT(*) n FROM symptoms WHERE patient_id = ? AND lower(symptom) = lower(?) AND created_at > ?`, pid, symptom.trim(), new Date(Date.now() - 72 * HOUR).toISOString()).n;
-    let level, why, advice;
-    if (red) {
-      level = 'emergency'; why = `This sounds like ${red[1]}.`;
-      advice = 'Call 911 now (or your local emergency number). Stay with them, and don\'t drive them yourself if they are very unwell. Then tell the rest of the care team.';
-    } else if (severity === 'severe' || severity === 'moderate' || CALL_DOCTOR.test(text) || recent >= 2) {
-      level = 'call_doctor';
-      why = severity === 'severe' ? 'It was marked severe.' : recent >= 2 ? `This is the ${recent + 1}${recent + 1 === 3 ? 'rd' : 'th'} time "${symptom}" was logged in 3 days.` : severity === 'moderate' ? 'It was marked moderate.' : 'Symptoms like this are worth a call.';
-      advice = `Call ${doctor} today${severity === 'severe' ? ', as soon as you can' : ''}. If it gets worse or a new serious sign appears, call 911.`;
-    } else {
-      level = 'watch'; why = 'It was marked mild and there are no warning signs in the description.';
-      advice = 'Keep an eye on it and log it again if it changes or comes back. Call the doctor if you are worried.';
+    const nth = `This is the ${recent + 1}${recent + 1 === 3 ? 'rd' : 'th'} time "${symptom}" was logged in 3 days.`;
+    const base = { disclaimer: 'CareLive gives general guidance, not medical advice. When in doubt, call the doctor or 911.' };
+    if (red) return { ...base, level: 'emergency', why: `${item ? 'The notes sound' : 'This sounds'} like ${red[1]}.`, advice: NINE11, ...(item ? { source: item.source } : {}) };
+
+    if (item) {
+      let level = item.level;
+      if (severity === 'severe') level = higher(level, item.severe || 'call_doctor');
+      if (severity === 'moderate' || recent >= 2) level = higher(level, 'call_doctor');
+      let why, advice;
+      if (level === 'emergency') {
+        why = item.level === 'emergency' ? `“${item.label}” is an emergency warning sign.` : `“${item.label}”, marked severe, needs help right away.`;
+        advice = item.level === 'emergency' ? item.advice : `Because it was marked severe, call 911 now. ${item.advice}`;
+      } else if (level === 'call_doctor') {
+        why = item.level === 'call_doctor' ? `${item.source.name} advises calling the doctor about this.` : recent >= 2 ? nth : `It was marked ${severity}.`;
+        advice = item.level === 'call_doctor' ? `${item.advice} Doctor: ${doctor}. If it gets worse or a new serious sign appears, call 911.` : `Call ${doctor} today. If it gets worse or a new serious sign appears, call 911.`;
+      } else {
+        why = 'This is usually not urgent.';
+        advice = `${item.advice} If you are worried, call the doctor.`;
+      }
+      return { ...base, level, why, advice, source: item.source };
     }
-    return { level, why, advice, disclaimer: 'CareLive gives general guidance, not medical advice. When in doubt, call the doctor or 911.' };
+
+    if (severity === 'severe' || severity === 'moderate' || CALL_DOCTOR.test(`${symptom} ${notes}`) || recent >= 2) {
+      const why = severity === 'severe' ? 'It was marked severe.' : recent >= 2 ? nth : severity === 'moderate' ? 'It was marked moderate.' : 'Symptoms like this are worth a call.';
+      return { ...base, level: 'call_doctor', why, advice: `Call ${doctor} today${severity === 'severe' ? ', as soon as you can' : ''}. If it gets worse or a new serious sign appears, call 911.`, emergency_notice: OTHER_NOTICE };
+    }
+    return { ...base, level: 'watch', why: "It was marked mild and CareLive didn't spot a warning sign. It only checks for some words, so trust your judgement.",
+      advice: 'Keep an eye on it and log it again if it changes or comes back. Call the doctor if you are worried.', emergency_notice: OTHER_NOTICE };
   }
 
-  function logSymptom(user, pid, { symptom, severity = 'mild', notes = '' }, via) {
+  // The checklist the apps show for this patient: emergency signs first, then their diagnoses, then common ones.
+  function symptomOptions(user, pid) {
     pid = Number(pid); member(user, pid);
-    symptom = String(symptom ?? '').trim().slice(0, 200); notes = String(notes ?? '').slice(0, 1000);
-    if (!symptom) throw new CareError(400, 'BAD_INPUT', 'Describe what you noticed.');
-    if (!['mild', 'moderate', 'severe'].includes(severity)) throw new CareError(400, 'BAD_INPUT', "Severity must be 'mild', 'moderate' or 'severe'.");
-    const esc = escalation(pid, symptom, severity, notes);
-    const id = Number(run('INSERT INTO symptoms (patient_id, user_id, symptom, severity, notes, level, via, created_at) VALUES (?,?,?,?,?,?,?,?)',
-      pid, user.id, symptom, severity, notes, esc.level, String(via).slice(0, 80), now()).lastInsertRowid);
-    const tag = { emergency: 'EMERGENCY: ', call_doctor: 'Call the doctor: ', watch: '' }[esc.level];
-    log(pid, user.id, esc.level === 'emergency' ? 'alert' : 'symptom', `${tag}${user.name} logged ${severity} ${symptom}${notes ? ` (“${notes.slice(0, 80)}”)` : ''}.`);
-    return { id, symptom, severity, notes, ...esc };
+    const dx = diagnosesOf(pid);
+    return {
+      diagnoses: diagView(dx),
+      symptoms: checklistFor(dx).map(({ id, label, level, group, severe, source }) => ({ id, label, level, severe_level: severe || null, group, source })),
+      other_notice: OTHER_NOTICE,
+    };
+  }
+
+  // The National Library of Medicine's current page for each diagnosis (live, cached a day).
+  async function conditionInfo(user, pid) {
+    pid = Number(pid); member(user, pid);
+    const dx = diagnosesOf(pid);
+    return { conditions: await Promise.all(dx.map(async d => ({ condition: d.condition, name: CONDITIONS[d.condition]?.name || d.name, medlineplus: await medlinePlus(CONDITIONS[d.condition]?.icd10) }))) };
+  }
+
+  // Log one symptom ({ symptom, severity, notes }) or several at once ({ entries: [{ code | symptom, severity, notes }] }).
+  // code is a checklist id from symptomOptions; leave it out (or 'other') and give `symptom` for anything else.
+  function logSymptom(user, pid, body = {}, via) {
+    pid = Number(pid); member(user, pid);
+    const many = Array.isArray(body.entries);
+    const raw = many ? body.entries : [{ code: body.code, symptom: body.symptom, severity: body.severity ?? 'mild', notes: body.notes ?? '' }];
+    if (!raw.length) throw new CareError(400, 'BAD_INPUT', 'Pick at least one symptom.');
+    if (raw.length > 20) throw new CareError(400, 'BAD_INPUT', 'At most 20 symptoms at once.');
+    const dx = diagnosesOf(pid);
+    const clean = raw.map((e) => {
+      const code = e?.code && e.code !== 'other' ? String(e.code) : '';
+      const item = code ? findSymptom(code, dx) : null;
+      if (code && !item) throw new CareError(400, 'BAD_INPUT', `Unknown symptom "${code}". Get the list from the symptom options.`);
+      const symptom = item ? item.label : String(e?.symptom ?? '').trim().slice(0, 200);
+      if (!symptom) throw new CareError(400, 'BAD_INPUT', code === '' && e?.code === 'other' ? 'Name the other symptom.' : 'Describe what you noticed.');
+      const severity = e?.severity ?? (many ? undefined : 'mild');
+      if (!['mild', 'moderate', 'severe'].includes(severity)) throw new CareError(400, 'BAD_INPUT', `Say how bad "${symptom}" is: 'mild', 'moderate' or 'severe'.`);
+      return { code, item, symptom, severity, notes: String(e?.notes ?? '').slice(0, 1000) };
+    });
+    const results = clean.map(({ code, item, symptom, severity, notes }) => {
+      const esc = escalation(pid, symptom, severity, notes, item);
+      const id = Number(run('INSERT INTO symptoms (patient_id, user_id, symptom, severity, notes, level, via, code, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        pid, user.id, symptom, severity, notes, esc.level, String(via).slice(0, 80), code, now()).lastInsertRowid);
+      return { id, code: code || 'other', symptom, severity, notes, ...esc };
+    });
+    const worst = results.reduce((a, b) => (RANK[b.level] > RANK[a.level] ? b : a));
+    const tag = { emergency: 'EMERGENCY: ', call_doctor: 'Call the doctor: ', watch: '' }[worst.level];
+    const list = results.map(r => `${r.severity} ${r.symptom}${r.notes ? ` (“${r.notes.slice(0, 60)}”)` : ''}`).join('; ');
+    log(pid, user.id, worst.level === 'emergency' ? 'alert' : 'symptom', `${tag}${user.name} logged ${list}.`);
+    return { ...worst, entries: results };
   }
 
   function listSymptoms(user, pid, { days = 14 } = {}) {
@@ -650,6 +838,7 @@ export const Care = (db) => {
 
   return {
     updatePatient, recordRefill, listAppointments, saveAppointment, deleteAppointment, appointmentsFor, logSymptom, listSymptoms, escalation,
+    symptomOptions, conditionInfo, conditions: catalog, listShifts, dropShift,
     pub, signup, login, issueToken, authenticate, deviceStart, deviceLookup, deviceDecide, devicePoll, agentsFor, revokeAgent,
     patientsFor, member, resolvePatient, createPatient, invite, patientDetail, teamOf,
     medsOf, addMedication, updateMedication, removeMedication, findMed,
