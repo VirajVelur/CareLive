@@ -28,7 +28,10 @@ before(async () => {
 after(async () => { proc.stdin.end(); await app.close(); app.db.close(); rmSync(dir, { recursive: true, force: true }); });
 
 test('plugin bridge: sign in with a code, then use CareLive tools', async () => {
-  assert.equal((await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '2' } })).result.serverInfo.name, 'carelive');
+  const init = (await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '2' } })).result;
+  assert.equal(init.serverInfo.name, 'carelive');
+  // An agent can answer without opening the skill, so the safety rules have to arrive in every chat.
+  for (const rule of [/never name or suggest a medicine/i, /aspirin/, /call 911 now/, /wait for the person's yes/]) assert.match(init.instructions, rule);
   const names = (await rpc('tools/list', {})).result.tools.map(t => t.name);
   assert.ok(names.includes('carelive_sign_in') && names.includes('record_medication_administration') && names.includes('log_symptom'));
 

@@ -13,6 +13,14 @@ const DIR = process.env.CARELIVE_HOME || join(homedir(), '.carelive');
 const CRED = join(DIR, 'credentials.json');
 const VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
+// Sent to the agent at the start of every chat. The carelive skill has the full rules, but an agent can
+// answer without opening it, so the rules that matter most have to be here too.
+const INSTRUCTIONS = `CareLive: a care team's shared medication record. The person is a family caregiver, so these rules cover every question about the patient, even when no CareLive tool is needed.
+Medicine: never name or suggest a medicine for them to give or take, not even aspirin or nitroglycerin, and not even as "if she isn't allergic" or "the dispatcher may say". Never say to give, hold, skip or add a dose. Say that the doctor, the pharmacist or the 911 dispatcher decides that. If they ask about an extra dose, say not to give one unless the doctor or pharmacist says to.
+Emergency (chest pain, trouble breathing, fainting, a seizure, stroke signs, serious bleeding, choking, face or throat swelling): tell them to call 911 now, first and without conditions. Log it in CareLive after.
+Doses: check with get_medication_administration before anyone gives one. Before recording one, say which scheduled dose (its local time) you will record and wait for the person's yes.
+Open the carelive skill for the full rules. If a tool says NOT_SIGNED_IN, use carelive_sign_in.`;
+
 const loadCred = () => { try { const c = JSON.parse(readFileSync(CRED, 'utf8')); return c.server === SERVER ? c : null; } catch { return null; } };
 const saveCred = (c) => { mkdirSync(DIR, { recursive: true, mode: 0o700 }); writeFileSync(CRED, JSON.stringify(c, null, 2), { mode: 0o600 }); chmodSync(CRED, 0o600); };
 let pending = null;   // device sign-in in progress: { device_code, user_code, url, expires }
@@ -124,7 +132,7 @@ async function handle(msg) {
     case 'initialize':
       return reply({ protocolVersion: VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[1],
         capabilities: { tools: {} }, serverInfo: { name: 'carelive', title: 'CareLive', version: '0.1.0' },
-        instructions: 'CareLive: a care team\'s shared medication record. Sign in with carelive_sign_in before anything else. Always check a dose with get_medication_administration before anyone gives it, and only record a dose after the person confirms they gave it.' });
+        instructions: INSTRUCTIONS });
     case 'ping': return reply({});
     case 'tools/list': {
       let tools = [];
