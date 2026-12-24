@@ -149,7 +149,13 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .dx-head input,.chk-head input{width:22px;min-height:22px;flex:none;accent-color:var(--em)}
 .dx-more{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 .dxinfo{font-size:14px;border-left:4px solid var(--em);padding:4px 10px;margin:6px 0}
-/* symptom checklist */
+/* symptom logger */
+.sos{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;border:2px solid var(--warn);border-radius:12px;padding:8px 12px;font-size:15px}
+.sos a{color:var(--warn);font-weight:800}
+.sos details{flex-basis:100%}
+.sos summary{cursor:pointer;font-weight:600}
+.often{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.often span{background:var(--hair);border-radius:99px;padding:3px 10px;font-size:14px}
 .chk{display:grid;gap:6px;max-height:min(52vh,460px);overflow:auto;padding-right:4px}
 .chk h3{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:10px 0 2px}
 .chk h3.red{color:var(--warn)}
@@ -266,9 +272,11 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
         <div><h2>Live activity</h2><ul class="feed" id="feed"></ul></div>
       </div>
       <div class="pane" data-pane="health">
-        <div><h2>Symptoms</h2><p class="small" style="margin-top:-6px">Noticed something? Log it: the team sees it, and CareLive says whether to watch, call the doctor or call 911.</p>
+        <div><h2>Symptoms</h2><p class="small" style="margin-top:-6px">Log what you noticed and when it started. The whole team sees it, and it is ready for the next doctor visit.</p>
           <button type="button" class="primary" id="logSymBtn">Log a symptom</button>
-          <ul class="list" id="symList" style="margin-top:10px"></ul></div>
+          <label style="margin-top:12px">Show<select id="symDays"><option value="7">Last 7 days</option><option value="14" selected>Last 14 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option></select></label>
+          <div class="often" id="symOften"></div>
+          <ul class="list" id="symList"></ul></div>
         <div><h2>Appointments</h2><ul class="list" id="apptList"></ul><button type="button" id="addApptBtn" style="margin-top:10px">Add appointment</button></div>
         <div><h2>Care details</h2><dl class="kv" id="careKv"></dl><button type="button" class="ghost" id="editCareBtn" style="margin-top:6px;padding:0">Edit</button></div>
       </div>
@@ -331,8 +339,10 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 <dialog id="symDlg"><form method="dialog" id="symForm">
   <h2>Log a symptom</h2>
   <div id="symAsk" style="display:grid;gap:10px">
-    <p class="small" style="margin:0" id="symFor">Tick everything you noticed. Then say how bad each one is.</p>
+    <p class="small" style="margin:0" id="symFor">Check everything you noticed. Then say how bad each one is.</p>
     <div class="call911 hidden" id="sym911" role="alert">Call 911 now, then log it. <a href="tel:911">Call 911</a></div>
+    <div class="sos"><b>Emergency?</b> <a href="tel:911">Call 911</a><details id="symEm"><summary>See the 911 warning signs</summary><div class="chk" id="symEmChk" style="margin-top:8px"></div></details></div>
+    <label>When did it start?<input type="datetime-local" id="symWhen"></label>
     <div class="chk" id="symChk"></div>
   </div>
   <div id="symResult" class="hidden"></div>
@@ -738,9 +748,11 @@ const LEVEL = { watch: 'Keep watching', call_doctor: 'Call the doctor', emergenc
 const fmtWhen = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 async function loadHealth() {
-  const [{ symptoms }, { appointments }] = await Promise.all([api(`/api/patients/${pid}/symptoms?days=14`), api(`/api/patients/${pid}/appointments?days=90`)]);
+  const [{ symptoms }, { appointments }] = await Promise.all([api(`/api/patients/${pid}/symptoms?days=${$('symDays').value}`), api(`/api/patients/${pid}/appointments?days=90`)]);
   appts = appointments;
-  $('symList').innerHTML = symptoms.slice(0, 12).map(x => `<li><span class="grow"><b>${esc(x.symptom)}</b> <span class="small">${esc(x.severity)}</span><br><span class="small">${esc(x.logged_by)} · ${esc(ago(x.created_at))}${x.via.startsWith('agent:') ? ' · via ' + esc(x.via.slice(6)) : ''}${x.notes ? ' · “' + esc(x.notes) + '”' : ''}</span></span><span class="lvl lvl-${esc(x.level)}">${LEVEL[x.level]}</span></li>`).join('') || '<li class="small">Nothing logged in the last two weeks.</li>';
+  const often = {}; for (const x of symptoms) often[x.symptom] = (often[x.symptom] || 0) + 1;
+  $('symOften').innerHTML = Object.entries(often).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `<span><b>${n}×</b> ${esc(k)}</span>`).join('');
+  $('symList').innerHTML = symptoms.map(x => `<li><span class="grow"><b>${esc(x.symptom)}</b> <span class="small">${esc(x.severity)}</span><br><span class="small">${esc(fmtWhen(x.noticed_at))} · logged by ${esc(x.logged_by)}${x.via.startsWith('agent:') ? ' · via ' + esc(x.via.slice(6)) : ''}${x.notes ? ' · “' + esc(x.notes) + '”' : ''}</span></span><span class="lvl lvl-${esc(x.level)}">${LEVEL[x.level]}</span></li>`).join('') || '<li class="small">Nothing logged in this time.</li>';
   $('apptList').innerHTML = appointments.map((a, i) => { const d = new Date(a.starts_at); return `<li class="appt"><div class="cal" aria-hidden="true"><span>${esc(d.toLocaleDateString([], { month: 'short' }))}</span><b>${d.getDate()}</b></div>
     <div><b>${esc(a.title)}</b><br><span class="small">${esc(fmtWhen(a.starts_at))}${a.location ? ' · ' + esc(a.location) : ''}</span><br>
     <span class="small">${a.escort ? esc(a.escort.name) + ' is taking them' : '<span style="color:var(--warn);font-weight:600">Nobody is taking them yet</span>'}</span>
@@ -749,7 +761,7 @@ async function loadHealth() {
   const next = appointments[0];
   $('nextApptBox').innerHTML = next ? `<h2>Next appointment</h2><div class="appt"><div class="cal" aria-hidden="true"><span>${esc(new Date(next.starts_at).toLocaleDateString([], { month: 'short' }))}</span><b>${new Date(next.starts_at).getDate()}</b></div><div><b>${esc(next.title)}</b><br><span class="small">${esc(fmtWhen(next.starts_at))}${next.location ? ' · ' + esc(next.location) : ''}<br>${next.escort ? esc(next.escort.name) + ' is taking them' : 'Nobody is taking them yet'}</span></div></div>` : '';
   // Red bar for an emergency-level symptom in the last 6 hours.
-  const em = symptoms.find(x => x.level === 'emergency' && Date.now() - new Date(x.created_at) < 6 * 3600e3);
+  const em = symptoms.find(x => x.level === 'emergency' && Date.now() - new Date(x.noticed_at) < 6 * 3600e3);
   $('alertBar').classList.toggle('hidden', !em);
   if (em) $('alertBar').innerHTML = `<b>${esc(em.logged_by)} logged an emergency ${esc(ago(em.created_at))}: ${esc(em.symptom)}</b><span>If it is still happening, call 911 now. Then check in with ${esc(em.logged_by)}.</span>`;
 }
@@ -762,26 +774,31 @@ $('editCareBtn').onclick = async () => { const p = detail.patient; await renderD
 $('careCancel').onclick = () => $('careDlg').close();
 $('careForm').onsubmit = async (e) => { e.preventDefault(); try { await api(`/api/patients/${pid}`, { method: 'PUT', body: { doctor_name: $('careDoc').value, doctor_phone: $('carePhone').value, care_notes: $('careNotes').value, diagnoses: readDx($('careDx')) } }); $('careDlg').close(); loadPatient(); } catch (err) { $('careErr').textContent = err.message; } };
 
-// ---------- symptom checklist ----------
+$('symDays').onchange = loadHealth;
+
+// ---------- symptom logger ----------
 let symDone = false, symOpts = null;
 const SEV = (id) => `<div class="seg" role="radiogroup" aria-label="How bad">${['mild', 'moderate', 'severe'].map(v => `<label><input type="radio" name="sev-${id}" value="${v}">${v[0].toUpperCase() + v.slice(1)}</label>`).join('')}</div>`;
 function symItem(s) {
   const em = s.level === 'emergency';
   return `<div class="chk-item${em ? ' em' : ''}" data-code="${esc(s.id)}" data-level="${s.level}"><label class="chk-head"><input type="checkbox">${esc(s.label)}${em ? '<span class="lvl lvl-emergency">911</span>' : ''}</label>
-    <div class="chk-more hidden">${em ? '' : SEV(s.id)}<input data-notes maxlength="1000" placeholder="Details (optional): when it started, temperature…"></div></div>`;
+    <div class="chk-more hidden">${em ? '' : SEV(s.id)}<input data-notes maxlength="1000" placeholder="Details (optional): what helped, temperature…"></div></div>`;
 }
 $('logSymBtn').onclick = async () => {
   symDone = false; $('symErr').textContent = ''; $('symAsk').classList.remove('hidden'); $('symResult').classList.add('hidden');
   $('symGo').textContent = 'Log it'; $('symCancel').classList.remove('hidden'); $('sym911').classList.add('hidden');
   symOpts = await api(`/api/patients/${pid}/symptom-options`);
-  $('symFor').textContent = symOpts.diagnoses.length ? `Checklist for ${detail.patient.name}: ${symOpts.diagnoses.map(d => d.name).join(', ')}. Tick everything you noticed.` : 'Tick everything you noticed, then say how bad each one is. Add a diagnosis in Care details for a checklist made for it.';
-  const groups = [...new Set(symOpts.symptoms.map(s => s.group))];
-  $('symChk').innerHTML = groups.map(g => `<h3${g === 'Call 911 for these' || symOpts.symptoms.find(s => s.group === g).level === 'emergency' && g !== 'Common' ? ' class="red"' : ''}>${esc(g)}</h3>${symOpts.symptoms.filter(s => s.group === g).map(symItem).join('')}`).join('')
+  $('symFor').textContent = symOpts.diagnoses.length ? `Check everything you noticed. Includes signs for ${symOpts.diagnoses.map(d => d.name).join(', ')}.` : 'Check everything you noticed, then say how bad each one is.';
+  const ems = symOpts.symptoms.filter(s => s.level === 'emergency'), usual = symOpts.symptoms.filter(s => s.level !== 'emergency');
+  const groups = [...new Set(usual.map(s => s.group))];
+  const local = new Date(Date.now() - new Date().getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
+  $('symWhen').value = $('symWhen').max = local; $('symEm').open = false; $('symEmChk').innerHTML = ems.map(symItem).join('');
+  $('symChk').innerHTML = groups.map(g => `<h3>${esc(g)}</h3>${usual.filter(s => s.group === g).map(symItem).join('')}`).join('')
     + `<h3>Something else</h3><div class="chk-item" data-code="other"><label class="chk-head"><input type="checkbox">Other</label>
        <div class="chk-more hidden"><div class="call911" style="font-size:15px">${esc(symOpts.other_notice)}</div><input data-other maxlength="200" placeholder="What did you notice?">${SEV('other')}<input data-notes maxlength="1000" placeholder="Details (optional)"></div></div>`;
-  $('symChk').querySelectorAll('.chk-head input').forEach(i => i.onchange = () => {
+  $('symAsk').querySelectorAll('.chk-head input').forEach(i => i.onchange = () => {
     i.closest('.chk-item').querySelector('.chk-more').classList.toggle('hidden', !i.checked);
-    $('sym911').classList.toggle('hidden', !$('symChk').querySelector('.chk-item[data-level=emergency] .chk-head input:checked'));
+    $('sym911').classList.toggle('hidden', !$('symAsk').querySelector('.chk-item[data-level=emergency] .chk-head input:checked'));
   });
   $('symDlg').showModal();
 };
@@ -790,16 +807,16 @@ $('symForm').onsubmit = async (e) => {
   e.preventDefault();
   if (symDone) { $('symDlg').close(); return; }
   $('symErr').textContent = '';
-  const picked = [...$('symChk').querySelectorAll('.chk-item')].filter(el => el.querySelector('.chk-head input').checked);
-  if (!picked.length) { $('symErr').textContent = 'Tick at least one thing you noticed.'; return; }
-  const entries = [];
+  const picked = [...$('symAsk').querySelectorAll('.chk-item')].filter(el => el.querySelector('.chk-head input').checked);
+  if (!picked.length) { $('symErr').textContent = 'Check at least one thing you noticed.'; return; }
+  const entries = [], when = $('symWhen').value ? new Date($('symWhen').value) : new Date();
   for (const el of picked) {
     const code = el.dataset.code, em = el.dataset.level === 'emergency';
     const sev = em ? 'severe' : el.querySelector('input[type=radio]:checked')?.value;
     const name = code === 'other' ? el.querySelector('[data-other]').value.trim() : el.querySelector('.chk-head').textContent.replace(/911$/, '').trim();
     if (code === 'other' && !name) { $('symErr').textContent = 'Say what the other symptom is.'; return; }
     if (!sev) { $('symErr').textContent = `Say how bad "${name}" is.`; return; }
-    entries.push({ code, ...(code === 'other' ? { symptom: name } : {}), severity: sev, notes: el.querySelector('[data-notes]').value });
+    entries.push({ code, ...(code === 'other' ? { symptom: name } : {}), severity: sev, noticed_at: when.toISOString(), notes: el.querySelector('[data-notes]').value });
   }
   try {
     const r = await api(`/api/patients/${pid}/symptoms`, { method: 'POST', body: { entries } });

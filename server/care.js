@@ -745,11 +745,11 @@ export const Care = (db) => {
   const NINE11 = "Call 911 now (or your local emergency number). Stay with them, and don't drive them yourself if they are very unwell. Then tell the rest of the care team.";
 
   // item: a checklist entry from conditions.js, or null for free text ("Other").
-  function escalation(pid, symptom, severity, notes, item = null) {
+  function escalation(pid, symptom, severity, notes, item = null, at = new Date()) {
     const p = one('SELECT * FROM patients WHERE id = ?', pid);
     const doctor = p.doctor_name ? `${p.doctor_name}${p.doctor_phone ? ` (${p.doctor_phone})` : ''}` : `${p.name}'s doctor`;
     const red = EMERGENCY.find(([re]) => re.test(item ? notes : `${symptom} ${notes}`));
-    const recent = one(`SELECT COUNT(*) n FROM symptoms WHERE patient_id = ? AND lower(symptom) = lower(?) AND created_at > ?`, pid, symptom.trim(), new Date(Date.now() - 72 * HOUR).toISOString()).n;
+    const recent = one(`SELECT COUNT(*) n FROM symptoms WHERE patient_id = ? AND lower(symptom) = lower(?) AND COALESCE(noticed_at, created_at) > ? AND COALESCE(noticed_at, created_at) <= ?`, pid, symptom.trim(), new Date(at - 72 * HOUR).toISOString(), at.toISOString()).n;
     const nth = `This is the ${recent + 1}${recent + 1 === 3 ? 'rd' : 'th'} time "${symptom}" was logged in 3 days.`;
     const base = { disclaimer: 'CareLive gives general guidance, not medical advice. When in doubt, call the doctor or 911.' };
     if (red) return { ...base, level: 'emergency', why: `${item ? 'The notes sound' : 'This sounds'} like ${red[1]}.`, advice: NINE11, ...(item ? { source: item.source } : {}) };
@@ -803,7 +803,7 @@ export const Care = (db) => {
   function logSymptom(user, pid, body = {}, via) {
     pid = Number(pid); member(user, pid);
     const many = Array.isArray(body.entries);
-    const raw = many ? body.entries : [{ code: body.code, symptom: body.symptom, severity: body.severity ?? 'mild', notes: body.notes ?? '' }];
+    const raw = many ? body.entries : [{ code: body.code, symptom: body.symptom, severity: body.severity ?? 'mild', notes: body.notes ?? '', noticed_at: body.noticed_at }];
     if (!raw.length) throw new CareError(400, 'BAD_INPUT', 'Pick at least one symptom.');
     if (raw.length > 20) throw new CareError(400, 'BAD_INPUT', 'At most 20 symptoms at once.');
     const dx = diagnosesOf(pid);
@@ -815,13 +815,17 @@ export const Care = (db) => {
       if (!symptom) throw new CareError(400, 'BAD_INPUT', code === '' && e?.code === 'other' ? 'Name the other symptom.' : 'Describe what you noticed.');
       const severity = e?.severity ?? (many ? undefined : 'mild');
       if (!['mild', 'moderate', 'severe'].includes(severity)) throw new CareError(400, 'BAD_INPUT', `Say how bad "${symptom}" is: 'mild', 'moderate' or 'severe'.`);
-      return { code, item, symptom, severity, notes: String(e?.notes ?? '').slice(0, 1000) };
+      // When it started. Optional; "now" if left out. A few minutes of clock difference is fine.
+      const at = e?.noticed_at ? parseTime(e.noticed_at, 'noticed_at') : new Date();
+      if (at > Date.now() + 5 * 60e3) throw new CareError(400, 'BAD_INPUT', 'The start time is in the future.');
+      if (at < Date.now() - 366 * 24 * HOUR) throw new CareError(400, 'BAD_INPUT', 'The start time is more than a year ago.');
+      return { code, item, symptom, severity, at, notes: String(e?.notes ?? '').slice(0, 1000) };
     });
-    const results = clean.map(({ code, item, symptom, severity, notes }) => {
-      const esc = escalation(pid, symptom, severity, notes, item);
-      const id = Number(run('INSERT INTO symptoms (patient_id, user_id, symptom, severity, notes, level, via, code, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
-        pid, user.id, symptom, severity, notes, esc.level, String(via).slice(0, 80), code, now()).lastInsertRowid);
-      return { id, code: code || 'other', symptom, severity, notes, ...esc };
+    const results = clean.map(({ code, item, symptom, severity, notes, at }) => {
+      const esc = escalation(pid, symptom, severity, notes, item, at);
+      const id = Number(run('INSERT INTO symptoms (patient_id, user_id, symptom, severity, notes, level, via, code, noticed_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        pid, user.id, symptom, severity, notes, esc.level, String(via).slice(0, 80), code, at.toISOString(), now()).lastInsertRowid);
+      return { id, code: code || 'other', symptom, severity, notes, noticed_at: at.toISOString(), ...esc };
     });
     const worst = results.reduce((a, b) => (RANK[b.level] > RANK[a.level] ? b : a));
     const tag = { emergency: 'EMERGENCY: ', call_doctor: 'Call the doctor: ', watch: '' }[worst.level];
@@ -832,8 +836,8 @@ export const Care = (db) => {
 
   function listSymptoms(user, pid, { days = 14 } = {}) {
     pid = Number(pid); member(user, pid);
-    return all(`SELECT s.id, s.symptom, s.severity, s.notes, s.level, s.via, s.created_at, u.name AS logged_by FROM symptoms s JOIN users u ON u.id = s.user_id
-                WHERE s.patient_id = ? AND s.created_at > ? ORDER BY s.id DESC LIMIT 200`, pid, addDays(new Date(), -Math.min(Number(days) || 14, 365)).toISOString());
+    return all(`SELECT s.id, s.symptom, s.severity, s.notes, s.level, s.via, s.created_at, COALESCE(s.noticed_at, s.created_at) AS noticed_at, u.name AS logged_by FROM symptoms s JOIN users u ON u.id = s.user_id
+                WHERE s.patient_id = ? AND COALESCE(s.noticed_at, s.created_at) > ? ORDER BY noticed_at DESC, s.id DESC LIMIT 200`, pid, addDays(new Date(), -Math.min(Number(days) || 14, 365)).toISOString());
   }
 
   return {

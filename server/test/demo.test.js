@@ -250,6 +250,14 @@ test('session 6: issue fixes, symptom checklist, diagnoses, shift calendars', as
   const many = (await api(`/api/patients/${p.id}/symptoms`, { method: 'POST', token: sess, body: { entries: [{ code: 'sundown', severity: 'mild' }, { code: 'fever', severity: 'mild', notes: '100.9F' }, { code: 'other', symptom: 'Itchy eyes', severity: 'mild' }] } })).data;
   assert.equal(many.entries.length, 3); assert.equal(many.level, 'call_doctor');
   assert.ok(many.entries[2].emergency_notice);
+  // The log keeps when a symptom started, sorts by it, and won't take a time in the future.
+  const began = new Date(Date.now() - 5 * 24 * 3600e3).toISOString();
+  const late = (await api(`/api/patients/${p.id}/symptoms`, { method: 'POST', token: sess, body: { entries: [{ code: 'other', symptom: 'Hiccups', severity: 'mild', noticed_at: began }] } })).data;
+  assert.equal(late.entries[0].noticed_at, began);
+  const hist = (await api(`/api/patients/${p.id}/symptoms?days=7`, { token: sess })).data.symptoms;
+  assert.equal(hist.at(-1).symptom, 'Hiccups');
+  assert.ok(!(await api(`/api/patients/${p.id}/symptoms?days=3`, { token: sess })).data.symptoms.some(s => s.symptom === 'Hiccups'));
+  assert.equal((await api(`/api/patients/${p.id}/symptoms`, { method: 'POST', token: sess, body: { entries: [{ code: 'other', symptom: 'Hiccups', severity: 'mild', noticed_at: new Date(Date.now() + 86400e3).toISOString() }] } })).status, 400);
   // #2: a second dose minutes after the first is refused unless confirmed.
   const day = (await api(`/api/patients/${p.id}/schedule?days=2`, { token: sess })).data.doses.filter(d => d.medication === 'Metformin' && d.status !== 'given');
   const r1 = await api(`/api/patients/${p.id}/doses`, { method: 'POST', token: sess, body: { medication: 'Metformin', scheduled_for: day[0].scheduled_for } });

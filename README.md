@@ -12,7 +12,7 @@ It covers every block on the session 5 exit ticket, plus a few that came out of 
 | Web server | `server/`: accounts and sign-in, care teams, medication schedules, dose records (who, when, recorded how), duty shifts, activity feed with live updates, refills and low-supply warnings, symptom log with escalation, appointments with an escort, `.ics` calendar feed for Google/Apple Calendar |
 | MCP server | `POST /mcp` on the same server, 14 tools, each running as the signed-in caregiver |
 | Agent sign-in | Two ways, both approved by the person: a device code (Claude Code plugin), and **OAuth 2.1 with PKCE and dynamic client registration** (the standard MCP flow that Claude Duet and other cloud agents use) |
-| iOS app | `ios/`: SwiftUI. Today's doses with give/undo and who gave each one, shifts, medications and refills, **Health** tab (symptom log with 911 / call-the-doctor advice, appointments, tap to call the doctor), on-phone dose and appointment reminders, team, calendar subscribe, approve AI agents. Updates live |
+| iOS app | `ios/`: SwiftUI. Today's doses with give/undo and who gave each one, shifts, medications and refills, **Health** tab (symptom logger with start times and history, 911 / call-the-doctor advice, appointments, tap to call the doctor), on-phone dose and appointment reminders, team, calendar subscribe, approve AI agents. Updates live |
 | CareLive plugin | `plugin/`: installable in Claude Code. MCP bridge with agent sign-in, plus two skills (`carelive`, `carelive-setup`) |
 
 No packages to install. The server needs **Node 22.13 or newer** (it uses Node's built-in SQLite).
@@ -28,7 +28,7 @@ npm start        # http://localhost:4100
 Demo logins: `asha@example.com` and `ben@example.com`, password `carelive-demo-2026` (made-up test accounts; remove the hint from the login screens before real use).
 
 ```bash
-npm test         # 10 tests: the session 5 demo over MCP, OAuth, escalation, the plugin bridge…
+npm test         # 11 tests: the session 5 demo over MCP, OAuth, escalation, the plugin bridge…
 ```
 
 GitHub Actions runs the tests on every push (`.github/workflows/test.yml`).

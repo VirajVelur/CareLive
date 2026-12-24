@@ -158,7 +158,7 @@ struct DiagnosisSection: View {
     }
 }
 
-// MARK: - Symptom checklist
+// MARK: - Symptom logger
 
 struct SymptomChecklistSheet: View {
     let patientId: Int
@@ -170,6 +170,8 @@ struct SymptomChecklistSheet: View {
     @State private var severity: [String: String] = [:]
     @State private var notes: [String: String] = [:]
     @State private var otherName = ""
+    @State private var started = Date()
+    @State private var showSigns = false
     @State private var result: ChecklistResult?
     @State private var error: String?
     @State private var busy = false
@@ -182,6 +184,12 @@ struct SymptomChecklistSheet: View {
                 if let r = result { resultView(r) } else if let o = options { checklist(o) } else { ProgressView() }
             }
             .navigationTitle("Log symptoms").navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                if result == nil {
+                    Button { openURL(URL(string: "tel:911")!) } label: { Label("Emergency? Call 911", systemImage: "phone.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
+                        .buttonStyle(.bordered).tint(Color.warn).padding(.horizontal).padding(.vertical, 8).background(.bar)
+                }
+            }
             .toolbar {
                 if result == nil {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -201,10 +209,13 @@ struct SymptomChecklistSheet: View {
                     .foregroundStyle(.white)
             }.listRowBackground(Color.warn)
         }
-        Section { Text(o.diagnoses.isEmpty ? "Tick everything you noticed, then say how bad each one is." : "Checklist for \(o.diagnoses.map { $0.name ?? $0.condition }.joined(separator: ", ")). Tick everything you noticed.").font(.footnote) }
-        let groups = o.symptoms.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+        Section {
+            DatePicker("Started", selection: $started, in: ...Date())
+        } header: { Text("When did it start?") }
+        let usual = o.symptoms.filter { $0.level != "emergency" }, signs = o.symptoms.filter { $0.level == "emergency" }
+        let groups = usual.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
         ForEach(groups, id: \.self) { g in
-            Section(g) { ForEach(o.symptoms.filter { $0.group == g }) { s in row(s) } }
+            Section(g) { ForEach(usual.filter { $0.group == g }) { s in row(s) } }
         }
         Section("Something else") {
             Toggle("Other", isOn: bind("other"))
@@ -216,6 +227,9 @@ struct SymptomChecklistSheet: View {
             }
         }
         if let error { Section { Text(error).foregroundStyle(Color.warn) } }
+        Section {
+            DisclosureGroup("911 warning signs", isExpanded: $showSigns) { ForEach(signs) { s in row(s) } }
+        } footer: { Text("If you see any of these, call 911 first and log it later.") }
     }
 
     @ViewBuilder private func row(_ s: SymptomOption) -> some View {
@@ -264,12 +278,12 @@ struct SymptomChecklistSheet: View {
         for s in o.symptoms where picked.contains(s.id) {
             let sev = s.level == "emergency" ? "severe" : severity[s.id] ?? ""
             if sev.isEmpty { error = "Say how bad “\(s.label)” is."; return }
-            entries.append(["code": s.id, "severity": sev, "notes": notes[s.id] ?? ""])
+            entries.append(["code": s.id, "severity": sev, "notes": notes[s.id] ?? "", "noticed_at": started.ISO8601Format()])
         }
         if picked.contains("other") {
             if otherName.trimmingCharacters(in: .whitespaces).isEmpty { error = "Say what the other symptom is."; return }
             guard let sev = severity["other"], !sev.isEmpty else { error = "Say how bad “\(otherName)” is."; return }
-            entries.append(["code": "other", "symptom": otherName, "severity": sev, "notes": notes["other"] ?? ""])
+            entries.append(["code": "other", "symptom": otherName, "severity": sev, "notes": notes["other"] ?? "", "noticed_at": started.ISO8601Format()])
         }
         busy = true; defer { busy = false }
         do { result = try await api.logSymptoms(patientId, entries: entries) } catch { self.error = error.localizedDescription }

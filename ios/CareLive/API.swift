@@ -84,7 +84,7 @@ final class CareAPI {
     func startShift(_ id: Int, hours: Double) async throws { struct B: Encodable { let hours: Double }; struct R: Decodable {}; let _: R = try await request("POST", "/api/patients/\(id)/duty", body: B(hours: hours)) }
     func endShift(_ id: Int) async throws { struct R: Decodable {}; let _: R = try await request("DELETE", "/api/patients/\(id)/duty") }
     func invite(_ id: Int, email: String) async throws { struct B: Encodable { let email: String }; struct R: Decodable {}; let _: R = try await request("POST", "/api/patients/\(id)/team", body: B(email: email)) }
-    func symptoms(_ id: Int) async throws -> [Symptom] { (try await request("GET", "/api/patients/\(id)/symptoms?days=14") as SymptomList).symptoms }
+    func symptoms(_ id: Int, days: Int = 14) async throws -> [Symptom] { (try await request("GET", "/api/patients/\(id)/symptoms?days=\(days)") as SymptomList).symptoms }
     func logSymptom(_ id: Int, symptom: String, severity: String, notes: String) async throws -> Escalation {
         struct B: Encodable { let symptom: String; let severity: String; let notes: String }
         return try await request("POST", "/api/patients/\(id)/symptoms", body: B(symptom: symptom, severity: severity, notes: notes))

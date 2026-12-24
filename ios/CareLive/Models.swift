@@ -62,6 +62,7 @@ struct Symptom: Codable, Identifiable, Hashable {
     let level: String          // watch | call_doctor | emergency
     let via: String
     let createdAt: String
+    let noticedAt: String      // when it started
     let loggedBy: String
 }
 struct SymptomList: Codable { let symptoms: [Symptom] }

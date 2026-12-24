@@ -16,7 +16,7 @@ struct HealthView: View {
     @State private var error: String?
 
     private var recentEmergency: Symptom? {
-        symptoms.first { $0.level == "emergency" && (When.date($0.createdAt).map { Date().timeIntervalSince($0) < 6 * 3600 } ?? false) }
+        symptoms.first { $0.level == "emergency" && (When.date($0.noticedAt).map { Date().timeIntervalSince($0) < 6 * 3600 } ?? false) }
     }
 
     var body: some View {
@@ -38,20 +38,11 @@ struct HealthView: View {
 
                 Section {
                     Button { logging = true } label: { Label("Log symptoms", systemImage: "stethoscope").font(.headline) }
-                    ForEach(symptoms.prefix(15)) { s in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(s.symptom).font(.headline)
-                                Spacer()
-                                LevelTag(level: s.level)
-                            }
-                            Text("\(s.severity.capitalized) · \(s.loggedBy) · \(When.ago(s.createdAt))\(s.via.hasPrefix("agent:") ? " · via \(s.via.dropFirst(6))" : "")")
-                                .font(.caption).foregroundStyle(.secondary)
-                            if !s.notes.isEmpty { Text(s.notes).font(.subheadline) }
-                        }
-                    }
+                    ForEach(symptoms.prefix(3)) { SymptomRow(s: $0) }
+                    if symptoms.isEmpty { Text("Nothing logged in the last two weeks.").foregroundStyle(.secondary) }
+                    NavigationLink { SymptomHistoryView(patientId: patientId) } label: { Label("Symptom history", systemImage: "list.bullet.clipboard") }
                 } header: { Text("Symptoms") } footer: {
-                    Text("The whole team sees what you log. CareLive says whether to keep watching, call the doctor, or call 911. It's general guidance, not medical advice.")
+                    Text("The whole team sees what you log. CareLive also suggests when to call the doctor. It's general guidance, not medical advice.")
                 }
 
                 Section("Appointments") {
@@ -94,6 +85,62 @@ struct HealthView: View {
             (detail, symptoms, appts) = try await (d, s, a)
             error = nil
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+struct SymptomRow: View {
+    let s: Symptom
+    var timeOnly = false
+    var body: some View {
+        let d = When.date(s.noticedAt) ?? Date()
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(s.symptom).font(.headline)
+                Spacer()
+                LevelTag(level: s.level)
+            }
+            Text("\(s.severity.capitalized) · \(timeOnly ? d.formatted(date: .omitted, time: .shortened) : d.formatted(.dateTime.month(.abbreviated).day().hour().minute())) · \(s.loggedBy)\(s.via.hasPrefix("agent:") ? " via \(s.via.dropFirst(6))" : "")")
+                .font(.caption).foregroundStyle(.secondary)
+            if !s.notes.isEmpty { Text(s.notes).font(.subheadline) }
+        }
+    }
+}
+
+/// Everything the team logged, by day, with what keeps coming back. Can be shared with the doctor.
+struct SymptomHistoryView: View {
+    let patientId: Int
+    @Environment(CareAPI.self) private var api
+    @State private var days = 30
+    @State private var items: [Symptom] = []
+    @State private var error: String?
+
+    private var repeats: [(name: String, count: Int)] {
+        Dictionary(grouping: items, by: \.symptom).map { ($0.key, $0.value.count) }.filter { $0.1 > 1 }.sorted { ($0.1, $1.0) > ($1.1, $0.0) }
+    }
+    private var byDay: [(day: Date, items: [Symptom])] {
+        Dictionary(grouping: items) { Calendar.current.startOfDay(for: When.date($0.noticedAt) ?? Date()) }.map { ($0.key, $0.value) }.sorted { $0.0 > $1.0 }
+    }
+    private var summary: String {
+        (["CareLive symptom log, last \(days) days"] + items.map { s in
+            "\((When.date(s.noticedAt) ?? Date()).formatted(date: .abbreviated, time: .shortened)): \(s.symptom) (\(s.severity))\(s.notes.isEmpty ? "" : ". \(s.notes)")"
+        }).joined(separator: "\n")
+    }
+
+    var body: some View {
+        List {
+            Picker("Show", selection: $days) { Text("7 days").tag(7); Text("30 days").tag(30); Text("90 days").tag(90) }.pickerStyle(.segmented)
+            if let error { Text(error).foregroundStyle(Color.warn) }
+            if !repeats.isEmpty {
+                Section("Keeps coming back") { ForEach(repeats.prefix(5), id: \.name) { r in LabeledContent(r.name, value: "\(r.count) times") } }
+            }
+            ForEach(byDay, id: \.day) { g in
+                Section(g.day.formatted(.dateTime.weekday(.wide).month().day())) { ForEach(g.items) { SymptomRow(s: $0, timeOnly: true) } }
+            }
+            if items.isEmpty { Text("Nothing logged in this time.").foregroundStyle(.secondary) }
+        }
+        .navigationTitle("Symptom history").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ShareLink(item: summary).disabled(items.isEmpty) }
+        .task(id: days) { do { items = try await api.symptoms(patientId, days: days); error = nil } catch { self.error = error.localizedDescription } }
     }
 }
 

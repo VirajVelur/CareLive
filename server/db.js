@@ -177,6 +177,7 @@ export function openDb(file) {
     "ALTER TABLE patients ADD COLUMN doctor_phone TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE patients ADD COLUMN care_notes TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE patients ADD COLUMN diagnoses TEXT NOT NULL DEFAULT '[]'",   // [{condition, stage, onset_year, type, ...}]
+    "ALTER TABLE symptoms ADD COLUMN noticed_at TEXT",   // when it started, if the caregiver said; otherwise created_at
     "ALTER TABLE symptoms ADD COLUMN code TEXT NOT NULL DEFAULT ''",   // checklist id, or '' for 'other'
   ]) { try { db.exec(sql); } catch {} }
   return db;
