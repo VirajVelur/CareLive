@@ -44,7 +44,7 @@ export function makeOAuth(db, getBase) {
   function register(body) {
     const uris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
     if (!uris.length || !uris.every(okRedirect)) throw oauthErr(400, 'invalid_redirect_uri', 'redirect_uris must be https URLs (or http://localhost).');
-    const client_name = String(body.client_name || 'AI agent').slice(0, 80);
+    const client_name = String(body.client_name || 'SI agent').slice(0, 80);
     const client_id = 'cl_' + newToken(16);
     run('INSERT INTO oauth_clients (client_id, client_name, redirect_uris, created_at) VALUES (?,?,?,?)', client_id, client_name, JSON.stringify(uris), now());
     return { client_id, client_name, redirect_uris: uris, token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], client_id_issued_at: Math.floor(Date.now() / 1000) };

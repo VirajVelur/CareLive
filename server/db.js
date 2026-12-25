@@ -20,7 +20,7 @@ export function openDb(file) {
       created_at TEXT NOT NULL
     );
 
-    -- Sign-in tokens. kind = 'session' (web/iOS app) or 'agent' (an AI agent the user approved).
+    -- Sign-in tokens. kind = 'session' (web/iOS app) or 'agent' (an SI agent the user approved).
     CREATE TABLE IF NOT EXISTS tokens (
       token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

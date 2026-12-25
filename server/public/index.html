@@ -185,7 +185,7 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
     <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#04140d"/><path d="M9 16h14M16 9v14" stroke="#00a86b" stroke-width="4" stroke-linecap="round"/></svg>CareLive</div>
     <div>
       <h1>Every dose, who gave it, and when. Shared with the whole care team.</h1>
-      <p>Your family, your phone and your AI agent all see the same medication record, so nobody misses a dose or gives one twice.</p>
+      <p>Your family, your phone and your SI agent all see the same medication record, so nobody misses a dose or gives one twice.</p>
     </div>
     <div class="pillbox" aria-hidden="true"><div class="full">M</div><div class="full">T</div><div class="full">W</div><div class="full">T</div><div>F</div><div>S</div><div>S</div></div>
   </div>
@@ -211,7 +211,7 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 <div id="connectView" class="connect hidden">
   <div class="consent">
     <div class="head"><div class="logo" style="margin-bottom:14px"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#04140d"/><path d="M9 16h14M16 9v14" stroke="#00a86b" stroke-width="4" stroke-linecap="round"/></svg>CareLive</div>
-      <h1 style="font-size:28px" id="cTitle">Connect an AI agent</h1></div>
+      <h1 style="font-size:28px" id="cTitle">Connect an SI agent</h1></div>
     <form class="body" id="connectForm">
       <div id="cCodeStep">
         <label>Code shown by your agent<input id="cCode" autocomplete="off" placeholder="ABCD-EFGH" style="text-transform:uppercase"></label>
@@ -265,7 +265,7 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
         <button type="button" role="tab" data-tab="health">Health</button>
         <button type="button" role="tab" data-tab="meds">Medications</button>
         <button type="button" role="tab" data-tab="team">Team</button>
-        <button type="button" role="tab" data-tab="connect">Calendar &amp; AI</button>
+        <button type="button" role="tab" data-tab="connect">Calendar &amp; SI</button>
       </div>
       <div class="pane" data-pane="activity">
         <div id="nextApptBox"></div>
@@ -295,7 +295,7 @@ dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
           <div class="copy"><input id="calUrl" readonly aria-label="Calendar link"><button type="button" id="copyCal">Copy</button></div>
           <p class="small" style="margin-top:8px"><a id="webcalLink" href="#">Open in Apple Calendar</a> · Google: Other calendars → From URL.</p>
           <p class="small">Want every dose for the whole team? <a id="teamCalLink" href="#">Team calendar link</a></p></div>
-        <div><h2>Connected AI agents</h2><ul class="list" id="agentList"></ul>
+        <div><h2>Connected SI agents</h2><ul class="list" id="agentList"></ul>
           <p class="small"><b>Claude Code:</b> install the CareLive plugin and ask it to sign in; approve its code at <a href="/connect">/connect</a>.<br><b>Claude Duet and other cloud agents:</b> add a custom connector with the address <code id="mcpUrl"></code>; you'll be asked to approve it here.</p></div>
       </div>
     </aside>

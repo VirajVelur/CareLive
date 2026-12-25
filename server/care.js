@@ -1,4 +1,4 @@
-// CareLive core rules. The REST API (web + iOS apps) and the MCP server (AI agents) both call these
+// CareLive core rules. The REST API (web + iOS apps) and the MCP server (SI agents) both call these
 // functions, so a person and their agent always get exactly the same checks.
 import { EventEmitter } from 'node:events';
 import { now, newToken, hashPassword, checkPassword } from './db.js';
@@ -79,7 +79,7 @@ export const Care = (db) => {
     } while (one('SELECT 1 FROM device_codes WHERE user_code = ?', user_code));
     const device_code = newToken();
     run('INSERT INTO device_codes (device_code, user_code, client_name, status, created_at, expires_at) VALUES (?,?,?,?,?,?)',
-      device_code, user_code, String(clientName || 'AI agent').slice(0, 80), 'pending', now(), new Date(Date.now() + 15 * MIN).toISOString());
+      device_code, user_code, String(clientName || 'SI agent').slice(0, 80), 'pending', now(), new Date(Date.now() + 15 * MIN).toISOString());
     return { device_code, user_code, expires_in: 900 };
   }
 
@@ -724,7 +724,7 @@ export const Care = (db) => {
   // General guidance only, written to err on the side of getting help. Not a diagnosis.
   // Free-text check for emergencies, used on "Other" symptoms and on every note. It errs on the side of 911.
   // It still only knows the wordings below, so the checklist (with the emergency signs listed first) is the
-  // main way to log, and every answer says to call 911 if in doubt. Tested against the examples in issue #1.
+  // main way to log, and every answer says to call 911 if in doubt. See server/test/demo.test.js for the wordings it is tested on.
   const NEAR = '\\W+(?:\\w+\\W+){0,4}?';   // up to four words in between
   const EMERGENCY = [
     [new RegExp(`chest${NEAR}(pain|pressure|tight|hurt|squeez|crush|heav)|(pain|pressure|tight\\w*|squeez\\w*|crush\\w*|heav\\w*)${NEAR}chest|heart attack|elephant|sitting on (his|her|their|my) chest`, 'i'), 'chest pain or pressure'],

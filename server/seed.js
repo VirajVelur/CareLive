@@ -1,4 +1,4 @@
-// Fills a fresh database with the session 5 demo: one patient, two caregivers, three medications.
+// Fills a fresh database with demo data: one patient, two caregivers, three medications.
 // Demo data only (made-up people). Run: npm run seed   (this wipes data/carelive.db)
 import { rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';

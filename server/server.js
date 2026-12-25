@@ -1,5 +1,5 @@
 // CareLive web server: REST API for the web and iOS apps, live updates, calendar feed,
-// agent sign-in, and the MCP endpoint for AI agents. No dependencies: Node 22.13+ only.
+// agent sign-in, and the MCP endpoint for SI agents. No dependencies: Node 22.13+ only.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { join, extname, dirname } from 'node:path';

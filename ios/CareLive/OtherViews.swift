@@ -235,7 +235,7 @@ struct NewPatientView: View {
     }
 }
 
-// MARK: - Settings: calendar, AI agents, account
+// MARK: - Settings: calendar, SI agents, account
 
 struct SettingsView: View {
     @Environment(CareAPI.self) private var api
@@ -276,7 +276,7 @@ struct SettingsView: View {
                         Toggle("Only let it see (no recording)", isOn: $readOnly)
                         Button("Allow this agent") { Task { await approve() } }.disabled(code.count < 9)
                         if let agentMessage { Text(agentMessage).font(.footnote) }
-                    } header: { Text("AI agents") } footer: {
+                    } header: { Text("SI agents") } footer: {
                         Text("Claude Code: install the CareLive plugin, ask it to sign in, and enter the code it shows here. Claude Duet: add a custom connector with the address \(api.serverURL)/mcp.")
                     }
 

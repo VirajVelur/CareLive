@@ -113,7 +113,7 @@ async function callTool(name, args = {}) {
     const c = loadCred();
     return text(c ? { signed_in: true, user: c.user, scopes: c.scopes, server: SERVER, since: c.signed_in_at } : { signed_in: false, server: SERVER, next_step: 'Call carelive_sign_in.' });
   }
-  if (name === 'carelive_sign_out') { rmSync(CRED, { force: true }); pending = null; return text({ signed_out: true, note: 'To revoke the access completely, disconnect "' + CLIENT + '" under Connected AI agents in CareLive.' }); }
+  if (name === 'carelive_sign_out') { rmSync(CRED, { force: true }); pending = null; return text({ signed_out: true, note: 'To revoke the access completely, disconnect "' + CLIENT + '" under Connected SI agents in CareLive.' }); }
   const c = loadCred();
   if (!c) return text({ error: 'NOT_SIGNED_IN', message: 'Not signed in to CareLive yet. Call carelive_sign_in first.' }, true);
   try { return await remote('tools/call', { name, arguments: args }, c.token); }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Session 6: diagnoses, the symptom checklist, and planned shifts (whoever is on shift gets that shift's doses).
+// Diagnoses, the symptom checklist, and planned shifts (whoever is on shift gets that shift's doses).
 
 // MARK: - Models
 

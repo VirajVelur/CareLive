@@ -21,7 +21,7 @@ struct LoginView: View {
                     }
                     Text("Every dose, who gave it, and when.")
                         .font(.system(size: 34, weight: .heavy)).fixedSize(horizontal: false, vertical: true)
-                    Text("Shared with your whole care team, and with your AI agent.")
+                    Text("Shared with your whole care team, and with your SI agent.")
                         .font(.body)
                     HStack(spacing: 6) {
                         ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { i, d in

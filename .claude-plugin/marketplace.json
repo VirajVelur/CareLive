@@ -1,6 +1,6 @@
 {
   "name": "carelive",
-  "description": "CareLive: the shared medication record for care teams, for your AI agent.",
+  "description": "CareLive: the shared medication record for care teams, for your SI agent.",
   "owner": {
     "name": "CareLive"
   },
@@ -8,7 +8,7 @@
     {
       "name": "carelive",
       "source": "./plugin",
-      "description": "CareLive tools and skills for caregivers' AI agents."
+      "description": "CareLive tools and skills for caregivers' SI agents."
     }
   ]
 }

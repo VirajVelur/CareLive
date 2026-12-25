@@ -1,4 +1,4 @@
-// End-to-end test: replays the session 5 demo against a real running server,
+// End-to-end test: runs the main care story against a real running server,
 // with two caregivers' agents talking to CareLive over MCP. Run: npm test
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,7 +58,7 @@ test('MCP without a token gets 401 pointing to OAuth; the tool list is public', 
   assert.equal(init.result.protocolVersion, '2025-06-18');
 });
 
-test('the session 5 demo: two caregivers, one early dose, no double-dosing', async () => {
+test('two caregivers, one early dose, no double-dosing', async () => {
   const asha = await connectAgent(DEMO.lead, 'Claude Duet (Asha)');
   const ben = await connectAgent(DEMO.helper, 'Claude Duet (Ben)');
 
@@ -232,12 +232,12 @@ test('appointments and refills', async () => {
   assert.equal(after.supply, before + 30);
 });
 
-test('session 6: issue fixes, symptom checklist, diagnoses, shift calendars', async () => {
+test('emergency wording, agent limits, symptom checklist, diagnoses and shift calendars', async () => {
   const asha = await connectAgent('asha@example.com', 'Claude (Asha)');
-  // #1: the issue's examples now come back as emergencies.
+  // Everyday descriptions of emergencies come back as emergencies, even when marked mild.
   for (const d of ['feels like an elephant is sitting on it', "she's throwing up blood", "he's grabbing his throat and can't make any sound", 'her face and lips swelled up', 'he wrote a note saying goodbye'])
     assert.equal((await tool(asha.agent, 'log_symptom', { symptom: d, severity: 'mild' })).data.level, 'emergency', d);
-  // #5: an agent token can't change medications or the team through the app's API.
+  // An agent token can't change medications or the team through the app's API.
   const p = (await tool(asha.agent, 'list_patients')).data.patients[0];
   assert.equal((await api(`/api/patients/${p.id}/team`, { method: 'POST', token: asha.agent, body: { email: 'x@example.com' } })).status, 403);
   assert.equal((await api(`/api/patients/${p.id}`, { method: 'PUT', token: asha.agent, body: { care_notes: 'x' } })).status, 403);
@@ -258,7 +258,7 @@ test('session 6: issue fixes, symptom checklist, diagnoses, shift calendars', as
   assert.equal(hist.at(-1).symptom, 'Hiccups');
   assert.ok(!(await api(`/api/patients/${p.id}/symptoms?days=3`, { token: sess })).data.symptoms.some(s => s.symptom === 'Hiccups'));
   assert.equal((await api(`/api/patients/${p.id}/symptoms`, { method: 'POST', token: sess, body: { entries: [{ code: 'other', symptom: 'Hiccups', severity: 'mild', noticed_at: new Date(Date.now() + 86400e3).toISOString() }] } })).status, 400);
-  // #2: a second dose minutes after the first is refused unless confirmed.
+  // A second dose minutes after the first is refused unless confirmed.
   const day = (await api(`/api/patients/${p.id}/schedule?days=2`, { token: sess })).data.doses.filter(d => d.medication === 'Metformin' && d.status !== 'given');
   const r1 = await api(`/api/patients/${p.id}/doses`, { method: 'POST', token: sess, body: { medication: 'Metformin', scheduled_for: day[0].scheduled_for } });
   // An earlier test already gave Metformin minutes ago, so this is refused as too soon.
