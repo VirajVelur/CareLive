@@ -6,7 +6,9 @@
 
 When several people look after the same person, each one only knows part of what happened. CareLive shows everyone the same doses, symptoms, appointments and shifts, so a dose is less likely to be missed or given twice. You can tap a button in the app, or just tell your SI assistant what happened.
 
-<!-- VIDEO -->
+[![Watch the CareLive video (3:35)](docs/images/video.jpg)](https://drive.google.com/file/d/1QJazD8eeerj_IBte7hILeCMJdGuTbrvO/view)
+
+*Watch the video (3:35). No sign-in needed.*
 
 <p>
   <img src="docs/images/today.png" width="240" alt="The Today page: Metformin is marked as given by Asha at 6:32 AM, with later doses below">
